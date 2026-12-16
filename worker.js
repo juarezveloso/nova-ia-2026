@@ -162,6 +162,7 @@ export default {
     }
 
     const ultima = historico[historico.length - 1];
+    const temLote = ultima && (ultima.content.match(/^\s*(?:[A-Z]\d{2,5}:|\d{1,3}[.)])\s+\S/gm) || []).length > 1;
     const temDocumento = ultima && typeof ultima.content === 'string' && ultima.content.length > 4000;
     const recentes = historico.slice(temDocumento ? -3 : -12);
 
@@ -196,8 +197,9 @@ export default {
       role: 'system',
       content: 'Agora é ' + agoraNoBrasil() + '. Use esta data sempre que a pergunta ' +
         'depender do tempo ("hoje", "atualmente", "este ano").\n' +
-        'Se a resposta exigir informação atual que você não possui (notícias, cotações, ' +
-        'preços, fatos recentes), responda APENAS com: BUSCAR: <termos>. ' +
+        (temLote
+          ? 'Responda a cada pergunta numerada separadamente. Quando não tiver evidência suficiente para um item, escreva “Não consegui confirmar.” nesse item e prossiga. Não emita comandos de busca. '
+          : 'Se a resposta exigir informação atual que você não possui (notícias, cotações, preços, fatos recentes), responda APENAS com: BUSCAR: <termos>. ') +
         'Nunca invente datas, valores, citações ou endereços. Quando as fontes não sustentarem uma afirmação, diga que não foi possível confirmá-la.',
     });
 
@@ -231,8 +233,8 @@ export default {
     }
 
     const consulta = resolverConsulta(perguntaOriginal, recentes);
-    const jaPesquisou = podePesquisar && !enderecos.length && PADRAO_ATUAL.test(consulta);
-    if (podePesquisar && !enderecos.length && consulta && !temDocumento) {
+    const jaPesquisou = podePesquisar && !temLote && !enderecos.length && PADRAO_ATUAL.test(consulta);
+    if (podePesquisar && !enderecos.length && consulta && !temDocumento && !temLote) {
       const confirmado = await executarConsultaVerificada(consulta.slice(0, 500), 'auto');
       if (confirmado) return respostaConsulta(confirmado, body.fluxo);
     }
@@ -252,10 +254,10 @@ export default {
         const r = await chamarIA(env, modeloEmUso, {
           messages: messages, max_tokens: 1200, stream: true,
         });
-        return new Response(montarFluxo(r.resultado, fontes, !podePesquisar || jaPesquisou ? null : async function (termos) {
+        return new Response(montarFluxo(r.resultado, fontes, !podePesquisar || jaPesquisou || temLote ? null : async function (termos) {
           await acrescentarPesquisa(termos);
           return (await chamarIA(env, modeloEmUso, { messages, max_tokens: 1200, stream: true })).resultado;
-        }), {
+        }, temLote), {
           status: 200,
           headers: Object.assign({}, CORS, {
             'Content-Type': 'text/plain; charset=utf-8',
@@ -276,7 +278,7 @@ export default {
       if (jaPesquisou) resposta = resposta.replace(/BUSCAR:.*/gi, '').trim();
 
       // O modelo pediu pesquisa: buscamos e perguntamos de novo com os dados.
-      const pedido = !podePesquisar || jaPesquisou ? null : resposta.trimStart().match(/^BUSCAR:\s*(.+)/i);
+      const pedido = !podePesquisar || jaPesquisou || temLote ? null : resposta.trimStart().match(/^BUSCAR:\s*(.+)/i);
       if (pedido && alvo) {
         const termos = pedido[1].split('\n')[0].trim().slice(0, 120);
         await acrescentarPesquisa(termos);
@@ -288,6 +290,7 @@ export default {
 
       }
 
+      if (temLote) resposta = limparBuscaNoLote(resposta);
       const saida = { reply: resposta || 'Não consegui confirmar uma resposta. Tente reformular a pergunta.', fontes, modelo: modeloRespondeu };
       if (body.debug) saida.contexto = alvo ? alvo.content.slice(0, 1200) : null;
       return jsonResponse(saida, 200);
@@ -1217,9 +1220,28 @@ async function* linhasEmFluxo(fluxo, fontes, buscar) {
   }
 }
 
-function montarFluxo(fluxo, fontes, buscar) {
+// Em lote não há uma busca única; preserva o ID do item, sem vazar um comando
+// interno no lugar da resposta. Fora de lotes o protocolo BUSCAR é o mesmo.
+function limparBuscaNoLote(texto) {
+  return texto.replace(/^(\s*(?:(?:[A-Z]\d{2,5}:|\d{1,3}[.)])\s*)?)(?:`|\*{1,2})?BUSCAR\s*:[^\n\r]*/gim, '$1Não consegui confirmar.');
+}
+async function* linhasEmFluxoDoLote(fluxo, fontes) {
+  let sobra = '';
+  yield { tipo: 'fontes', fontes };
+  for await (const trecho of lerFluxoIA(fluxo)) {
+    sobra += trecho;
+    const ultimaQuebra = sobra.lastIndexOf('\n');
+    if (ultimaQuebra >= 0) {
+      yield { tipo: 'texto', t: limparBuscaNoLote(sobra.slice(0, ultimaQuebra + 1)) };
+      sobra = sobra.slice(ultimaQuebra + 1);
+    }
+  }
+  if (sobra) yield { tipo: 'texto', t: limparBuscaNoLote(sobra) };
+}
+
+function montarFluxo(fluxo, fontes, buscar, temLote = false) {
   const codificar = new TextEncoder();
-  const linhas = linhasEmFluxo(fluxo, fontes, buscar);
+  const linhas = temLote ? linhasEmFluxoDoLote(fluxo, fontes) : linhasEmFluxo(fluxo, fontes, buscar);
   function enviar(controlador, evento) {
     controlador.enqueue(codificar.encode(JSON.stringify(evento) + '\n'));
   }
@@ -1358,7 +1380,7 @@ function taxaValida(v) { return (typeof v === 'number' || typeof v === 'string')
 function classificarConsulta(pergunta) {
   const q = semAcento(pergunta);
   if (/\b(?:feriados?|calendario nacional)\b/.test(q)) return 'feriados';
-  if (/\bibge\b/i.test(q)) return 'ibge';
+  if (consultaTemChaveIbge(pergunta)) return 'ibge';
   // NASA and named missions take precedence over a hypothetical exchange-rate term.
   if (/\bartemis\b|\bcrew[\s-]*\d+\b/.test(q) ||
       (/\bnasa\b/.test(q) && /\b(?:missoes?|missao|lancamentos?|astronautas?|agenda)\b/.test(q))) return 'nasa';
@@ -1553,12 +1575,23 @@ const AGENTES_BEBI = [
 const IDS_AGENTES = ['auto', ...AGENTES_BEBI.map(a => a.id)];
 const UFS = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
 
-async function consultarIbge(pergunta) {
-  const q = pergunta.trim();
+function lerChaveIbge(pergunta) {
+  const q = pergunta.trim().replace(/[.?!]+$/, "").trimEnd();
   const id = q.match(/^(?:(?:c[oó]digo\s+)?(?:do\s+)?ibge[:\s]+)?(\d{7})[.?!]?$/i)?.[1];
-  const uf = q.match(/[,/\s-]+([A-Za-z]{2})[.?!]?$/)?.[1]?.toUpperCase();
-  const cidade = uf ? q.replace(/[,/\s-]+[A-Za-z]{2}[.?!]?$/, '')
-    .replace(/^(?:(?:qual (?:é|e) (?:o )?)?(?:o )?(?:c[oó]digo )?(?:do )?ibge(?:\s+(?:de|do|da|para))?[:\s]+|munic[ií]pio\s+de\s+)/i, '').trim() : '';
+  const uf = q.match(/(?:[,/\s-]+([A-Za-z]{2})|\s*\(([A-Za-z]{2})\))[.?!]?$/)?.slice(1).find(Boolean)?.toUpperCase();
+  const cidade = uf ? q.replace(/(?:[,/\s-]+[A-Za-z]{2}|\s*\([A-Za-z]{2}\))[.?!]?$/, '')
+    .replace(/^no cadastro do ibge,?\s*/i, '')
+    .replace(/^(?:(?:qual (?:é|e) (?:o )?)?(?:o )?c[oó]digo (?:do )?(?:ibge\s+)?(?:do|de|da|para)\s+|(?:do )?ibge(?:\s+(?:de|do|da|para))?[:\s]+|munic[ií]pio\s+de\s+)/i, '')
+    .replace(/^munic[ií]pio\s+de\s+/i, '').trim() : '';
+  return { id, uf, cidade };
+}
+function consultaTemChaveIbge(pergunta) {
+  if (!/\bibge\b/i.test(pergunta)) return false;
+  const { id, uf, cidade } = lerChaveIbge(pergunta);
+  return Boolean(id || (UFS.has(uf) && /^[\p{L}][\p{L} .’'-]{1,79}$/u.test(cidade)));
+}
+async function consultarIbge(pergunta) {
+  const { id, uf, cidade } = lerChaveIbge(pergunta);
   if (!id && (!UFS.has(uf) || !/^[\p{L}][\p{L} .’'-]{1,79}$/u.test(cidade))) {
     return consultaResultado('Informe município e UF, por exemplo “Jaboatão dos Guararapes, PE”, ou um código IBGE de sete dígitos.', [], 'nao_confirmado');
   }
