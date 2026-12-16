@@ -65,6 +65,18 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname === '/v1/openapi.json') {
+      return request.method === 'GET'
+        ? respostaApi(especificacaoApi())
+        : respostaApi({ error: 'Use GET' }, 405, { Allow: 'GET' });
+    }
+    if (url.pathname === '/v1/consulta') return await consultaApi(request, env);
+    if (url.pathname === '/v1/agentes') {
+      if (request.method === 'GET') return respostaApi({ agentes: AGENTES_BEBI }, 200, CORS);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+      return await consultaApi(request, env, true);
+    }
+
     // Página de aceite da licença do modelo de visão da Meta.
     // O aceite é um ato do titular da conta, por isso exige um clique humano.
     if (url.pathname === '/aceitar-licenca') {
@@ -185,7 +197,8 @@ export default {
       content: 'Agora é ' + agoraNoBrasil() + '. Use esta data sempre que a pergunta ' +
         'depender do tempo ("hoje", "atualmente", "este ano").\n' +
         'Se a resposta exigir informação atual que você não possui (notícias, cotações, ' +
-        'preços, fatos recentes), responda APENAS com: BUSCAR: <termos>',
+        'preços, fatos recentes), responda APENAS com: BUSCAR: <termos>. ' +
+        'Nunca invente datas, valores, citações ou endereços. Quando as fontes não sustentarem uma afirmação, diga que não foi possível confirmá-la.',
     });
 
     const podePesquisar = body.codigo !== true;
@@ -219,7 +232,16 @@ export default {
 
     const consulta = resolverConsulta(perguntaOriginal, recentes);
     const jaPesquisou = podePesquisar && !enderecos.length && PADRAO_ATUAL.test(consulta);
-    if (jaPesquisou) await acrescentarPesquisa(consulta.slice(0, 200));
+    if (podePesquisar && !enderecos.length && consulta && !temDocumento) {
+      const confirmado = await executarConsultaVerificada(consulta.slice(0, 500), 'auto');
+      if (confirmado) return respostaConsulta(confirmado, body.fluxo);
+    }
+    if (jaPesquisou) {
+      await acrescentarPesquisa(consulta.slice(0, 200));
+      if (!fontes.length && /not[ií]cias?|manchetes?/i.test(consulta)) {
+        return respostaConsulta(consultaResultado('Não consegui confirmar notícias nas fontes consultadas agora.', [], 'nao_confirmado'), body.fluxo);
+      }
+    }
 
     // Modo fluxo: a resposta sai em pedaços, conforme o modelo escreve.
     // Uma resposta longa levava 25s de espera em silêncio — tempo suficiente
@@ -916,10 +938,10 @@ async function cotacaoBancoCentral() {
     '&$top=1&$orderby=dataHoraCotacao%20desc&$format=json';
   const d = await pegarJson(url);
   const c = d && d.value && d.value[0];
-  if (!c || !c.cotacaoVenda) throw new Error('sem cotação do BC');
+  if (!c || ![c.cotacaoCompra, c.cotacaoVenda].every(taxaValida) ||
+      !/^\d{4}-\d{2}-\d{2}/.test(c.dataHoraCotacao || '')) throw new Error('sem cotação válida do BC');
   return {
-    nome: 'PTAX do Banco Central (dólar oficial) — compra R$ ' +
-      Number(c.cotacaoCompra).toFixed(4) + ' / venda',
+    nome: 'USD', tipo: 'PTAX do Banco Central — venda', compra: Number(c.cotacaoCompra).toFixed(4),
     valor: Number(c.cotacaoVenda).toFixed(4),
     quando: String(c.dataHoraCotacao).slice(0, 19),
     fonte: FONTES_COTACAO.ptax,
@@ -955,19 +977,19 @@ async function cotacaoInternacional(moeda) {
       AbortSignal.any([signal, AbortSignal.timeout(2500)]));
     const valor = Number(d.rates?.BRL);
     if (!Number.isFinite(valor) || valor <= 0) throw new Error('sem taxa BRL');
-    return { nome, valor: valor.toFixed(4), quando: d.date || 'data não informada', fonte: FONTES_COTACAO.frankfurter };
+    return { nome, tipo: 'Taxa de referência (não é PTAX)', valor: valor.toFixed(4), quando: d.date || 'data não informada', fonte: FONTES_COTACAO.frankfurter };
   } catch (e) {
     const d = await pegarJson('https://open.er-api.com/v6/latest/' + moeda, signal);
     const valor = Number(d.rates?.BRL);
     if (!Number.isFinite(valor) || valor <= 0) throw new Error('sem taxa BRL');
-    return { nome, valor: valor.toFixed(4), quando: d.time_last_update_utc || 'data não informada', fonte: FONTES_COTACAO.exchange };
+    return { nome, tipo: 'Taxa de referência (não é PTAX)', valor: valor.toFixed(4), quando: d.time_last_update_utc || 'data não informada', fonte: FONTES_COTACAO.exchange };
   }
 }
 
 async function cotacaoBitcoin() {
   const d = await pegarJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=brl&include_last_updated_at=true');
-  if (!d.bitcoin || !d.bitcoin.brl) throw new Error('sem bitcoin');
-  return { nome: 'Bitcoin', fonte: FONTES_COTACAO.bitcoin, valor: Number(d.bitcoin.brl).toLocaleString('pt-BR'), quando: d.bitcoin.last_updated_at ? new Date(d.bitcoin.last_updated_at * 1000).toISOString() : 'data não informada' };
+  if (!taxaValida(d.bitcoin?.brl)) throw new Error('sem bitcoin');
+  return { nome: 'Bitcoin', tipo: 'Preço de referência (BTC/BRL)', fonte: FONTES_COTACAO.bitcoin, valor: Number(d.bitcoin.brl).toLocaleString('pt-BR'), quando: d.bitcoin.last_updated_at ? new Date(d.bitcoin.last_updated_at * 1000).toISOString() : 'data não informada' };
 }
 
 // Indicadores econômicos oficiais (séries do Banco Central)
@@ -1002,9 +1024,9 @@ async function buscarCotacoes(termos) {
   const generica = !querPtax && !querDolar && !querEuro && !querBitcoin;
   const tarefas = [];
   if (querPtax || querDolar || generica) tarefas.push(cotacaoBancoCentral());
-  if (querDolar || generica) tarefas.push(cotacaoInternacional('USD'));
-  if (querEuro || generica) tarefas.push(cotacaoInternacional('EUR'));
-  if (querBitcoin) tarefas.push(cotacaoBitcoin());
+  if (!querPtax && (querDolar || generica)) tarefas.push(cotacaoInternacional('USD'));
+  if (!querPtax && (querEuro || generica)) tarefas.push(cotacaoInternacional('EUR'));
+  if (!querPtax && querBitcoin) tarefas.push(cotacaoBitcoin());
   const resultados = await Promise.allSettled(tarefas);
   return resultados.filter(function (r) { return r.status === 'fulfilled'; })
     .map(function (r) { return r.value; });
@@ -1044,29 +1066,32 @@ async function lerPagina(endereco, env) {
 // Agenda oficial de lançamentos da NASA. As datas marcadas como NET podem mudar.
 async function buscarAgendaNasa(ano) {
   const url = 'https://www.nasa.gov/events/';
-  const html = await buscarTexto(url);
+  const html = await buscarTexto(url, { apenasTexto: true, limite: 2 * 1024 * 1024 });
+  if (!html.includes('hds-event-items')) throw new Error('Formato da agenda não reconhecido');
   const regex = /<li><a href="([^"]+)" class="hds-event-item"[^>]*>([\s\S]*?)(?=<li><a href="[^"]+" class="hds-event-item"|<\/ul>)/gi;
   const itens = [];
   let encontro;
 
   while ((encontro = regex.exec(html)) !== null) {
     const bloco = encontro[2];
-    const dataISO = bloco.match(/data-event-start-date="(\d{4})-/);
+    const dataISO = encontro[0].match(/data-event-start-date="(\d{4}-\d{2}-\d{2})/);
     const tituloHTML = bloco.match(/<h3 class="hds-event-title[^>]*>([\s\S]*?)<\/h3>/i);
-    if (!dataISO || dataISO[1] !== String(ano) || !tituloHTML) continue;
+    if (!dataISO || !dataISO[1].startsWith(String(ano) + '-') || dataISO[1] < dataBrasilia() || !tituloHTML) continue;
     const titulo = limparTags(tituloHTML[1]);
     if (!/NASA|Artemis|SpaceX (Crew|CRS)|Starliner|Cygnus|CLPS/i.test(titulo)) continue;
 
-    const dataHTML = bloco.match(/<span class="hds-event-date"[^>]*>([\s\S]*?)<\/span><span class="hds-event-time"/i);
+    const dataHTML = bloco.match(/<span class="hds-event-date"[^>]*>([\s\S]*?)<\/span>/i);
     const data = dataHTML ? limparTags(dataHTML[1]) : String(ano);
-    const link = /^https?:\/\//i.test(encontro[1])
-      ? encontro[1]
-      : 'https://www.nasa.gov' + encontro[1];
+    let link;
+    try {
+      link = new URL(encontro[1], url);
+      if (link.origin !== 'https://www.nasa.gov' || !link.pathname.startsWith('/event/')) continue;
+    } catch { continue; }
 
     itens.push({
       titulo: titulo,
       data: data,
-      url: link,
+      url: link.href,
     });
   }
   return itens;
@@ -1076,32 +1101,9 @@ async function buscarAgendaNasa(ano) {
 async function pesquisar(termos) {
   const fontes = [];
   const partes = [];
-  const consultaNasa = /nasa/i.test(termos) && /miss(?:[ãa]o|[õo]es)|lan[çc]amento|artemis|astronauta/i.test(termos);
-  const anoNasa = termos.match(/\b20\d{2}\b/)?.[0] || (/\b226\b/.test(termos) ? '2026' : new Date().getFullYear());
-  const anoCorrigido = /nasa|miss(?:[ãa]o|[õo]es)/i.test(termos) && /\b226\b/.test(termos);
-  if (anoCorrigido) {
-    termos = termos.replace(/\b226\b/g, '2026');
-    partes.push('Correção de contexto: interprete “226” como “2026” na pergunta sobre missões da NASA.');
-  }
-
-  if (consultaNasa) {
-    try {
-      const eventos = await buscarAgendaNasa(anoNasa);
-      if (eventos.length) {
-        partes.push('AGENDA OFICIAL DE LANÇAMENTOS DA NASA PARA ' + anoNasa + ':\n' +
-          eventos.map(function (evento) {
-            return '- ' + evento.data + ': ' + evento.titulo + ' — ' + evento.url;
-          }).join('\n') +
-          '\nAs datas NET significam “não antes de” e podem mudar. Esta agenda lista próximos lançamentos, não todas as missões já realizadas no ano.');
-      } else {
-        partes.push('A agenda oficial da NASA não retornou lançamentos para ' + anoNasa + '. Não invente uma lista.');
-      }
-      fontes.push({ titulo: 'Agenda de eventos e lançamentos da NASA', url: 'https://www.nasa.gov/events/' });
-    } catch (e) {
-      partes.push('Não foi possível carregar a agenda oficial da NASA agora. Informe esse erro e mostre o link https://www.nasa.gov/events/.');
-      fontes.push({ titulo: 'Agenda de eventos e lançamentos da NASA', url: 'https://www.nasa.gov/events/' });
-    }
-    return { texto: partes.join('\n\n'), fontes: fontes };
+  if (classificarConsulta(termos) === 'nasa') {
+    const r = await consultarNasa(termos);
+    return { texto: r.reply, fontes: r.fontes };
   }
 
   const querCotacao = /\b(?:ptax|d[óo]lar(?:es)?|euros?|eur|c[âa]mbio|cota[çc][ãa]o|moedas?|bitcoin|btc|cripto|usd|brl)\b/i.test(termos);
@@ -1122,7 +1124,7 @@ async function pesquisar(termos) {
 
   if (moedas && moedas.length) {
     partes.push('COTAÇÕES MAIS RECENTES DAS FONTES:\n' + moedas.map(function (c) {
-      return '- ' + c.nome + ': R$ ' + c.valor + ' (medido em ' + c.quando + ')';
+      return '- ' + c.nome + ': R$ ' + c.valor + ' (' + c.tipo + '; referência ' + c.quando + '; fonte: ' + c.fonte.titulo + ')';
     }).join('\n'));
     if (moedas.some(function (c) { return c.fonte === FONTES_COTACAO.ptax; })) {
       partes.push('A PTAX disponível pode ser do último dia útil. Use a data de referência da publicação.');
@@ -1336,4 +1338,303 @@ function jsonResponse(obj, status) {
     status,
     headers: { ...CORS, 'Content-Type': 'application/json' },
   });
+}
+
+// Consultas factuais de escopo definido não passam pelo modelo: o dado e a
+// fonte são renderizados juntos, e ausência de cobertura é visível.
+const AGENDA_NASA = { titulo: 'Agenda oficial da NASA', url: 'https://www.nasa.gov/events/' };
+const MISSOES_NASA = [
+  { titulo: 'Artemis II', aliases: /\bartemis[\s-]*(?:ii|2)\b/i, inicio: '2026-04-01', fim: '2026-04-10',
+    url: 'https://www.nasa.gov/mission/artemis-ii/', resumo: 'Foi um sobrevoo tripulado da Lua, sem pouso lunar.' },
+  { titulo: 'SpaceX Crew-12', aliases: /\bcrew[\s-]*12\b/i, inicio: '2026-02-13', fim: '2026-10-08',
+    url: 'https://www.nasa.gov/news-release/nasas-spacex-crew-12-splashes-down-sets-briefing-to-discuss-mission/' },
+];
+function dataBrasilia() {
+  return new Intl.DateTimeFormat('fr-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+function dataPt(data) { return data.split('-').reverse().join('/'); }
+function taxaValida(v) { return (typeof v === 'number' || typeof v === 'string') && Number.isFinite(Number(v)) && Number(v) > 0; }
+
+function classificarConsulta(pergunta) {
+  const q = semAcento(pergunta);
+  if (/\b(?:feriados?|calendario nacional)\b/.test(q)) return 'feriados';
+  if (/\bibge\b/i.test(q)) return 'ibge';
+  // NASA and named missions take precedence over a hypothetical exchange-rate term.
+  if (/\bartemis\b|\bcrew[\s-]*\d+\b/.test(q) ||
+      (/\bnasa\b/.test(q) && /\b(?:missoes?|missao|lancamentos?|astronautas?|agenda)\b/.test(q))) return 'nasa';
+  if (/\bptax\b/.test(q)) return 'cambio';
+  if (/\b(?:dolar(?:es)?|usd|euros?|eur|bitcoin|btc|cambio|cotacao)\b/.test(q) &&
+      /\b(?:cotacao|quanto|valor|preco|taxa|hoje|agora|atual|recentes?|e o euro|e o dolar)\b/.test(q)) return 'cambio';
+  return null;
+}
+function consultaResultado(reply, fontes, status = 'confirmado', dados = []) {
+  return { reply, fontes, status, dados };
+}
+function respostaConsulta(r, fluxo) {
+  if (!fluxo) return jsonResponse(r, 200);
+  const eventos = [{ tipo: 'fontes', fontes: r.fontes }, { tipo: 'texto', t: r.reply }, { tipo: 'fim' }];
+  return new Response(eventos.map(e => JSON.stringify(e)).join('\n') + '\n', {
+    headers: { ...CORS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+}
+async function consultarNasa(pergunta) {
+  const q = semAcento(pergunta);
+  const hoje = dataBrasilia();
+  const citacoesAno = [...new Set(q.match(/\b20\d{2}\b/g) || [])];
+  const ano = citacoesAno[0] || (/\b226\b/.test(q) ? '2026' : hoje.slice(0, 4));
+  if (citacoesAno.length > 1) return consultaResultado('Informe um ano por consulta à agenda da NASA.', [], 'nao_confirmado');
+  const nomeada = MISSOES_NASA.find(m => m.aliases.test(q));
+  function registro(m) {
+    return { titulo: m.titulo, lancamento: m.inicio, retorno: m.fim, situacao: 'concluida', url: m.url };
+  }
+  function linha(m) {
+    return m.titulo + ' — lançamento em ' + dataPt(m.inicio) + '; retorno em ' + dataPt(m.fim) + ' (datas locais da NASA).' + (m.resumo ? ' ' + m.resumo : '');
+  }
+  if (nomeada && (!citacoesAno.length || nomeada.inicio.startsWith(ano)) && nomeada.fim < hoje) {
+    return consultaResultado(linha(nomeada), [{ titulo: 'NASA — ' + nomeada.titulo, url: nomeada.url }], 'confirmado', [registro(nomeada)]);
+  }
+  const pareceNomeada = /\bartemis\b|\bcrew[\s-]*\d+\b/.test(q);
+  const lista = /\b(?:missoes|lancamentos|lista|agenda|calendario)\b/.test(q) || (!pareceNomeada && /\b(?:quais|[12]\d{3}|226)\b/.test(q));
+  if (!lista || pareceNomeada) return consultaResultado(
+    'Não tenho um registro verificado para essa missão nessa data. Consulte a agenda oficial da NASA.', [], 'nao_confirmado');
+  const proximasApenas = /\bproxim(?:os|as)|previstas|previstos/.test(q);
+  const realizadasApenas = /\b(?:concluidas|realizadas|passadas|encerradas)\b/.test(q);
+  const passadas = proximasApenas ? [] : MISSOES_NASA.filter(m => m.inicio.startsWith(ano) && m.fim < hoje);
+  let agenda = null;
+  if (!realizadasApenas && ano >= hoje.slice(0, 4)) {
+    try { agenda = await buscarAgendaNasa(ano); } catch { /* Não representa ausência de lançamentos. */ }
+  }
+  const limitePedido = q.match(/(?:\bate|\bliste)\s+(um|uma|dois|duas|tres|[1-5])\b/)?.[1];
+  const limite = ({um:1, uma:1, dois:2, duas:2, tres:3})[limitePedido] || Number(limitePedido) || 5;
+  const concluidas = passadas.slice(0, limite);
+  const agendadas = (agenda || []).slice(0, Math.max(0, limite - concluidas.length));
+  const texto = [];
+  if (concluidas.length) texto.push('Missões concluídas (exemplos verificados)\n' + concluidas.map(m => '- ' + linha(m)).join('\n'));
+  if (agendadas.length) texto.push('Próximos eventos na agenda oficial (sujeitos a mudança)\n' +
+    agendadas.map(e => '- ' + e.titulo + ' — ' + e.data).join('\n'));
+  if (!realizadasApenas && ano >= hoje.slice(0, 4) && !agendadas.length && concluidas.length < limite) {
+    texto.push(agenda === null ? 'Não consegui consultar a agenda de próximos eventos agora.'
+      : 'A agenda consultada não confirmou próximos eventos para esse ano.');
+  }
+  if (!concluidas.length && !agendadas.length) texto.push('Não confirmei missões para esta consulta; isso não significa que não existam.');
+  texto.push('Cobertura parcial: não é uma lista completa de missões da NASA em ' + ano + '.');
+  return consultaResultado(texto.join('\n\n'), [
+    ...concluidas.map(m => ({ titulo: 'NASA — ' + m.titulo, url: m.url })),
+    ...(agenda === null ? [] : [AGENDA_NASA]),
+    ...agendadas.map(e => ({ titulo: e.titulo, url: e.url })),
+  ], concluidas.length || agendadas.length ? 'parcial' : 'nao_confirmado', [
+    ...concluidas.map(registro), ...agendadas.map(e => ({ ...e, situacao: 'prevista' })),
+  ]);
+}
+async function consultarCambio(pergunta) {
+  const q = semAcento(pergunta);
+  const ptax = /\bptax\b/.test(q);
+  if (/\b(?:converta|converter|conversao|ontem|historico|amanha|previsao|preveja)\b|\b20\d{2}\b/.test(q)) {
+    return consultaResultado('Esta consulta só cobre cotações recentes; não faz conversões, previsões ou buscas históricas.', [], 'nao_confirmado');
+  }
+  if (ptax && /\b(?:eur|euros?|btc|bitcoin|libra|iene|peso|yuan)\b/.test(q)) {
+    return consultaResultado('Nesta versão, o modo PTAX cobre apenas USD/BRL.', [], 'nao_confirmado');
+  }
+  if (!ptax && /\b(?:libra|iene|peso|yuan|cad|chf|ars|jpy|gbp)\b/.test(q)) {
+    return consultaResultado('Esta consulta só cobre dólar americano, euro e Bitcoin em reais.', [], 'nao_confirmado');
+  }
+  const cotacoes = await buscarCotacoes(q);
+  if (!cotacoes.length) return consultaResultado(ptax
+    ? 'Não consegui confirmar a PTAX na fonte oficial do Banco Central. Não substituí por outra taxa.'
+    : 'Não consegui confirmar a cotação nas fontes consultadas agora.', [], 'nao_confirmado');
+  const linhas = cotacoes.map(c => '- ' + c.nome + ': R$ ' + (c.nome === 'Bitcoin' ? c.valor : c.valor.replace('.', ',')) +
+    (c.compra ? ' (compra: R$ ' + c.compra.replace('.', ',') + ')' : '') +
+    ' — ' + c.tipo + '. Referência: ' + c.quando + '. Fonte: ' + c.fonte.titulo + '.');
+  let status = 'confirmado';
+  if (ptax && /\b(?:hoje|agora)\b/.test(q) && !cotacoes[0].quando.startsWith(dataBrasilia())) {
+    linhas.unshift('A PTAX de hoje não foi confirmada; abaixo está a última publicação disponível.');
+    status = 'parcial';
+  }
+  if (!ptax && /\b(?:hoje|agora|atual)\b/.test(q)) {
+    linhas.push('Os valores são da referência indicada, não necessariamente uma cotação em tempo real.');
+  }
+  return consultaResultado(linhas.join('\n'), [...new Set(cotacoes.map(c => c.fonte))], status, cotacoes);
+}
+async function executarConsultaVerificada(pergunta, tool) {
+  const tipo = tool === 'auto' ? classificarConsulta(pergunta) : tool;
+  if (tipo === 'nasa') return consultarNasa(pergunta);
+  if (tipo === 'cambio') return consultarCambio(pergunta);
+  if (tipo === 'ibge') return consultarIbge(pergunta);
+  if (tipo === 'feriados') return consultarFeriados(pergunta);
+  return null;
+}
+
+// API servidor a servidor; fica desativada até configurar um segredo.
+function respostaApi(dados, status = 200, extras = {}) {
+  return Response.json(dados, { status, headers: { 'Cache-Control': 'no-store', ...extras } });
+}
+async function tokenValido(chave, fornecida) {
+  const bytes = new TextEncoder();
+  const segredo = await crypto.subtle.importKey('raw', bytes.encode(chave), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  // Verificação constante pelo runtime, sem comparar diretamente as strings.
+  const prova = bytes.encode('bebi-api-v1');
+  const assinatura = await crypto.subtle.sign('HMAC', segredo, prova);
+  const outra = await crypto.subtle.importKey('raw', bytes.encode(fornecida), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  return crypto.subtle.verify('HMAC', outra, assinatura, prova);
+}
+async function consultaApi(request, env, web = false) {
+  const responder = (dados, status = 200, extras = {}) =>
+    respostaApi(dados, status, { ...(web ? CORS : {}), ...extras });
+  if (request.method !== 'POST') return responder({ error: 'Use POST' }, 405, { Allow: web ? 'GET, POST, OPTIONS' : 'POST' });
+  if (web) {
+    if (request.headers.get('Origin') !== ORIGEM_PERMITIDA) return responder({ error: 'Origem não autorizada' }, 403);
+  } else {
+    const chave = env.BEBI_API_TOKEN;
+    if (typeof chave !== 'string' || chave.length < 32) return responder({ error: 'Integração não habilitada' }, 503);
+    const token = request.headers.get('Authorization')?.match(/^Bearer ([^\s]{1,256})$/i)?.[1];
+    if (!token || !(await tokenValido(chave, token))) return responder({ error: 'Token ausente ou inválido' }, 401, {
+      'WWW-Authenticate': 'Bearer',
+    });
+  }
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) {
+    return responder({ error: 'Use Content-Type: application/json' }, 415);
+  }
+  let body;
+  try { body = JSON.parse(await lerTextoLimitado(request, 8192)); } catch (e) {
+    return responder({ error: 'Corpo inválido ou grande demais' }, e instanceof RangeError ? 413 : 400);
+  }
+  const pergunta = typeof body?.pergunta === 'string' ? body.pergunta.trim() : '';
+  const tool = body?.tool ?? 'auto';
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(k => k !== 'pergunta' && k !== 'tool') ||
+      !pergunta || pergunta.length > 500 || /https?:\/\//i.test(pergunta) || !IDS_AGENTES.includes(tool)) {
+    return responder({ error: 'Informe uma pergunta sem URL (1 a 500 caracteres) e um agente válido.' }, 400);
+  }
+  const categoria = classificarConsulta(pergunta);
+  if ((!categoria && tool === 'auto') || (categoria && tool !== 'auto' && categoria !== tool) ||
+      (!categoria && !['ibge', 'feriados'].includes(tool))) {
+    return responder({ error: 'Escolha o agente do assunto ou use o exemplo que aparece no painel.' }, 422);
+  }
+  return responder(await executarConsultaVerificada(pergunta, tool));
+}
+function especificacaoApi() {
+  return {
+    openapi: '3.1.0', info: { title: 'Bebi — consultas verificadas', version: '1.0.0' },
+    paths: { '/v1/consulta': { post: {
+      operationId: 'consultarBebi', summary: 'Consulta NASA, câmbio, municípios IBGE ou feriados do Brasil (somente leitura)',
+      description: 'Respeite o campo status; parcial e nao_confirmado não são evidência de ausência de resultados.',
+      security: [{ BebiToken: [] }],
+      requestBody: { required: true, content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false, required: ['pergunta'],
+        properties: { pergunta: { type: 'string', minLength: 1, maxLength: 500 },
+          tool: { type: 'string', enum: IDS_AGENTES, default: 'auto' } },
+      } } } },
+      responses: {
+        200: { description: 'Resultado e fontes', content: { 'application/json': { schema: {
+          type: 'object', required: ['reply', 'fontes', 'status', 'dados'], properties: {
+            reply: { type: 'string' }, status: { type: 'string', enum: ['confirmado','parcial','nao_confirmado'] },
+            fontes: { type: 'array', items: { type: 'object', required: ['titulo','url'],
+              properties: { titulo: {type:'string'}, url: {type:'string', format:'uri'} } } },
+            dados: { type: 'array', items: { type: 'object' } },
+          },
+        } } } },
+        400: { description: 'Pedido inválido' }, 401: { description: 'Token inválido' },
+        405: { description: 'Método inválido' }, 413: { description: 'Corpo muito grande' },
+        415: { description: 'Tipo de conteúdo inválido' }, 422: { description: 'Consulta fora do escopo' },
+        503: { description: 'API desabilitada' },
+      },
+    } } },
+    components: { securitySchemes: { BebiToken: { type: 'http', scheme: 'bearer' } } },
+  };
+}
+
+
+const AGENTES_BEBI = [
+  { id: 'nasa', nome: 'Exploração espacial', exemplo: 'Quais são as missões da NASA em 2026?' },
+  { id: 'cambio', nome: 'Câmbio', exemplo: 'Qual é a PTAX mais recente?' },
+  { id: 'ibge', nome: 'Municípios do IBGE', exemplo: 'Jaboatão dos Guararapes, PE' },
+  { id: 'feriados', nome: 'Feriados no Brasil', exemplo: 'Próximos feriados nacionais de 2026' },
+];
+const IDS_AGENTES = ['auto', ...AGENTES_BEBI.map(a => a.id)];
+const UFS = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
+
+async function consultarIbge(pergunta) {
+  const q = pergunta.trim();
+  const id = q.match(/^(?:(?:c[oó]digo\s+)?(?:do\s+)?ibge[:\s]+)?(\d{7})[.?!]?$/i)?.[1];
+  const uf = q.match(/[,/\s-]+([A-Za-z]{2})[.?!]?$/)?.[1]?.toUpperCase();
+  const cidade = uf ? q.replace(/[,/\s-]+[A-Za-z]{2}[.?!]?$/, '')
+    .replace(/^(?:(?:qual (?:é|e) (?:o )?)?(?:o )?(?:c[oó]digo )?(?:do )?ibge(?:\s+(?:de|do|da|para))?[:\s]+|munic[ií]pio\s+de\s+)/i, '').trim() : '';
+  if (!id && (!UFS.has(uf) || !/^[\p{L}][\p{L} .’'-]{1,79}$/u.test(cidade))) {
+    return consultaResultado('Informe município e UF, por exemplo “Jaboatão dos Guararapes, PE”, ou um código IBGE de sete dígitos.', [], 'nao_confirmado');
+  }
+  const base = 'https://servicodados.ibge.gov.br/api/v1/localidades';
+  const url = id ? base + '/municipios/' + id + '?view=nivelado'
+    : base + '/estados/' + uf + '/municipios?view=nivelado';
+  try {
+    const resultado = await pegarJson(url);
+    const lista = Array.isArray(resultado) ? resultado : [resultado];
+    const resultados = lista.filter(m => m && typeof m['municipio-nome'] === 'string' &&
+      /^\d{7}$/.test(String(m['municipio-id'])) && UFS.has(m['UF-sigla']) &&
+      (id ? String(m['municipio-id']) === id : m['UF-sigla'] === uf && semAcento(m['municipio-nome']) === semAcento(cidade)));
+    if (resultados.length !== 1) return consultaResultado(
+      'Não confirmei um município com esse nome e UF no IBGE. Confira a grafia ou envie o código de sete dígitos.', [], 'nao_confirmado');
+    const m = resultados[0], dados = { municipio: m['municipio-nome'], uf: m['UF-sigla'], codigo: m['municipio-id'] };
+    const fonte = { titulo: 'IBGE — API de Localidades', url: base + '/municipios/' + dados.codigo };
+    return consultaResultado(dados.municipio + ' (' + dados.uf + '): código IBGE ' + dados.codigo + '.', [fonte], 'confirmado', [dados]);
+  } catch {
+    return consultaResultado('Não foi possível consultar o IBGE agora.', [], 'nao_confirmado');
+  }
+}
+
+async function consultarFeriados(pergunta) {
+  const q = semAcento(pergunta);
+  const anos = [...new Set(q.match(/\b(?:19|20)\d{2}\b/g) || [])];
+  const ano = anos[0] || dataBrasilia().slice(0, 4);
+  if (anos.length > 1) return consultaResultado('Informe um ano por consulta.', [], 'nao_confirmado');
+  if (/\b(?:estaduais?|municipais?|municipal|estadual|facultativ[oa]s?)\b/.test(q)) {
+    return consultaResultado('Este agente consulta apenas o calendário brasileiro por ano; não verifica feriados estaduais, municipais nem pontos facultativos locais.', [], 'nao_confirmado');
+  }
+  if (!/^(?:19|20)\d{2}$/.test(q.trim()) && !/\b(?:feriados?|calendario nacional)\b/.test(q)) {
+    return consultaResultado('Informe o ano (por exemplo, “2026”) ou peça os próximos feriados nacionais.', [], 'nao_confirmado');
+  }
+  const url = 'https://brasilapi.com.br/api/feriados/v1/' + ano;
+  const fonte = { titulo: 'BrasilAPI — calendário de feriados', url };
+  let datas;
+  let reserva = false;
+  try {
+    const r = await pegarJson(url, AbortSignal.timeout(3500));
+    if (!Array.isArray(r)) throw new Error('formato');
+    datas = r.filter(d => d && typeof d.name === 'string' && d.name.length <= 140 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(d.date) && d.date.startsWith(ano + '-') &&
+      !Number.isNaN(Date.parse(d.date)) && new Date(d.date).toISOString().startsWith(d.date));
+    if (!datas.length) throw new Error('dados ausentes');
+  } catch {
+    const atual = Number(dataBrasilia().slice(0, 4));
+    if (+ano < 2024 || +ano > atual + 1) {
+      return consultaResultado('Não consegui confirmar o calendário na BrasilAPI agora.', [], 'nao_confirmado');
+    }
+    reserva = true;
+    // Reserva restrita às datas nacionais fixas expressamente previstas nas
+    // leis citadas. Não reconstrói calendários históricos ou feriados móveis.
+    datas = [
+      ['01-01','Confraternização Universal',0], ['04-21','Tiradentes',0],
+      ['05-01','Dia do Trabalho',0], ['09-07','Independência do Brasil',0],
+      ['10-12','Nossa Senhora Aparecida',1], ['11-02','Finados',0],
+      ['11-15','Proclamação da República',0], ['11-20','Dia Nacional de Zumbi e da Consciência Negra',2],
+      ['12-25','Natal',0],
+    ].map(([dia,nome,lei]) => ({ date: ano + '-' + dia, name: nome, lei }));
+  }
+  const leis = [
+    { titulo: 'Lei nº 662/1949 (redação atual)', url: 'https://www.planalto.gov.br/ccivil_03/leis/l0662.htm' },
+    { titulo: 'Lei nº 6.802/1980', url: 'https://www.planalto.gov.br/ccivil_03/leis/l6802.htm' },
+    { titulo: 'Lei nº 14.759/2023', url: 'https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14759.htm' },
+  ];
+  const proximos = /\bproxim[oa]s?\b/.test(q);
+  const hoje = dataBrasilia();
+  const itens = datas.filter(d => !proximos || d.date >= hoje)
+    .sort((a,b) => a.date.localeCompare(b.date)).slice(0, proximos ? 5 : 20);
+  const fontes = reserva ? [...new Set(itens.map(d => leis[d.lei]))] : [fonte];
+  const registros = itens.map(d => ({ data: d.date, nome: d.name }));
+  const cabecalho = reserva ? 'A BrasilAPI não respondeu. Consultei apenas as datas nacionais fixas previstas nas leis citadas.'
+    : 'Datas do calendário da BrasilAPI para ' + ano + ':';
+  return consultaResultado(cabecalho + '\n' + (registros.length
+    ? registros.map(d => '- ' + dataPt(d.data) + ' — ' + d.nome).join('\n')
+    : 'Não há próximas datas nas fontes consultadas para ' + ano + '.') +
+    '\n\nNão inclui feriados locais. Para expediente ou ponto facultativo, confirme no calendário oficial aplicável.',
+  fontes, 'parcial', registros);
 }

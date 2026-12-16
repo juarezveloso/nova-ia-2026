@@ -358,13 +358,17 @@
   #dispositivos-video { width: 100%; max-height: 35vh; background: #000; }
   #dispositivos-jogos { overflow-wrap: anywhere; }
 
-  #painel-codigo {
+  #painel-codigo, #painel-agentes {
     width: min(960px, calc(100% - 24px)); max-height: 90dvh; margin: auto; padding: 18px;
     color: var(--text); background: var(--surface); border: 1px solid var(--border);
     border-radius: 14px; overflow: auto;
   }
-  #painel-codigo::backdrop { background: rgba(0,0,0,.72); }
+  #painel-codigo::backdrop, #painel-agentes::backdrop { background: rgba(0,0,0,.72); }
   #painel-codigo input, #painel-codigo select { width: 100%; margin: 6px 0; }
+  #painel-agentes label { display: block; margin-top: 10px; }
+  #painel-agentes select, #painel-agentes input { display: block; width: 100%; margin: 4px 0 10px; padding: 8px 10px; border: 1px solid #786895; border-radius: 8px; background: #1e182a; color: #fff; }
+  #agente-resposta { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #agente-fontes a { color: #d6bdff; }
   #painel-codigo label { display: block; margin: 8px 0 4px; }
   #painel-codigo .artefato-editor { min-height: 12em; }
   #codigo-resumo { white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 8px; }
@@ -1022,6 +1026,7 @@
     <button class="painel-x" onclick="fecharPainel()" title="Fechar">&times;</button>
   </div>
   <button id="nova-conversa" onclick="novaConversa()">+ Nova conversa</button>
+  <button id="abrir-agentes" type="button" class="btn-baixar" aria-haspopup="dialog">Agentes</button>
   <button id="abrir-codigo" type="button" class="btn-baixar">Espaço de código</button>
   <button id="abrir-dispositivos" type="button" class="btn-baixar">Periféricos</button>
   <details id="painel-projetos">
@@ -1090,7 +1095,7 @@
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.40</div>
+  <div class="badge">v2026.41</div>
 </header>
 
 
@@ -1142,6 +1147,25 @@ Como posso te ajudar hoje?</div>
 <pre id="log-voz"></pre>
 
 <div id="dropzone">Solte os arquivos aqui para analisar 📄</div>
+
+<dialog id="painel-agentes" aria-labelledby="agentes-titulo">
+  <div class="dispositivos-topo">
+    <h2 id="agentes-titulo">Agentes de consulta</h2>
+    <form method="dialog"><button class="btn-baixar" aria-label="Fechar agentes">Fechar</button></form>
+  </div>
+  <p>Escolha uma especialidade. Os agentes consultam fontes de dados e não executam ações.</p>
+  <form id="agente-form">
+    <label for="agente-tipo">Agente</label>
+    <select id="agente-tipo" required disabled></select>
+    <label for="agente-pergunta">Pergunta</label>
+    <input id="agente-pergunta" aria-describedby="agente-exemplo" required maxlength="500" autocomplete="off">
+    <p id="agente-exemplo"></p>
+    <button id="agente-consultar" class="btn-baixar destaque" type="submit" disabled>Consultar</button>
+  </form>
+  <p id="agente-status" role="status"></p>
+  <p id="agente-resposta"></p>
+  <ul id="agente-fontes"></ul>
+</dialog>
 
 <dialog id="painel-codigo" aria-labelledby="codigo-titulo">
   <div class="dispositivos-topo">
@@ -4554,5 +4578,7 @@ async function lerEmFluxo(res, typingEl) {
 <script src="perifericos.js"></script>
 <script src="codigo.js"></script>
 <script>oficinaCodigo.iniciar();</script>
+<script src="agentes.js"></script>
+<script>iniciarPainelAgentes(WORKER_URL);</script>
 </body>
 </html>

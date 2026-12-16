@@ -662,3 +662,75 @@ obter a versão revisada. Os arquivos originais permanecem no dispositivo.
 Sugestões de teste aparecem como texto para você avaliar e executar.
 Publique o Worker desta versão para usar o modo de código com a pesquisa
 externa desativada.
+
+## API v1 para integrar a Bebi a programas e agentes (somente leitura)
+
+Esta versão acrescenta uma API HTTP JSON ao **Worker**, não ao GitHub Pages.
+A API é voltada a consultas verificáveis de **missões da NASA**, **câmbio**, **municípios** e **feriados**;
+não é um agente autônomo nem executa comandos, acessa URLs fornecidas pelo
+cliente ou altera contas/arquivos. O chat existente continua em `POST /`.
+O catálogo histórico NASA contém exemplos verificados, não um arquivo completo.
+
+### Ativação segura
+
+1. Aplique o patch a uma cópia do repositório e rode `node --test` (Node 22
+   atualizado ou 24). Teste em um Worker separado antes de mover para produção.
+2. Gere um token aleatório (por exemplo, 32 bytes em hexadecimal) e configure-o
+   como **secret** `BEBI_API_TOKEN` no Worker de teste. Não coloque o token em
+   HTML, Git, URL, prompt, código cliente, ou logs. Sem secret, a API retorna
+   503 e a consulta fica desabilitada. A configuração do secret e o deploy são
+   operações separadas da publicação do site. Em produção, limite chamadas
+   na borda antes de habilitar o token e rotacione-o se houver exposição.
+3. Configure o cliente no servidor, com o token guardado no gerenciador de
+   segredos. O cliente usa HTTPS e o cabeçalho `Authorization: Bearer ...`.
+   Para um agente que aceite OpenAPI, importe `GET /v1/openapi.json` e
+   indique o URL-base HTTPS do seu Worker, configurando a credencial fora do
+   prompt. O cliente não recebe acesso geral ao chat nem ao computador.
+
+### Exemplo
+
+```sh
+curl -sS "$BEBI_WORKER_URL/v1/consulta" \
+  -H "Authorization: Bearer $BEBI_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data '{"tool":"nasa","pergunta":"Artemis II: quando lançou e quando retornou?"}'
+```
+
+Ferramentas aceitas: `auto` (padrão), `nasa`, `cambio`, `ibge` e `feriados`. Para PTAX, seja
+explícito: `{"tool":"cambio","pergunta":"Qual é a PTAX de hoje?"}`.
+O retorno tem `reply`, `fontes`, `status` e `dados`. Ao repassar um
+resultado, preserve fontes e datas originais. `parcial` indica cobertura
+incompleta ou último dado disponível; `nao_confirmado` significa que a API não
+obteve um resultado confiável, não que uma missão ou taxa inexista. 422 indica
+uma pergunta fora do escopo da API. A API não habilita CORS para navegadores:
+proxie chamadas por um backend sob seu controle, nunca exponha a credencial.
+
+## Agentes de consulta no site e fontes gratuitas
+
+Abra **☰ → Agentes**. Os quatro agentes são ferramentas especializadas
+de leitura, não modelos autônomos. O seletor fica separado do chat,
+não envia o histórico ou anexos e mostra as fontes e a situação da resposta.
+
+| Agente | Fonte | Exemplo |
+|---|---|---|
+| Exploração espacial | Agenda e registros oficiais da NASA | Artemis II |
+| Câmbio | Banco Central, Frankfurter e outras referências | Qual é a PTAX mais recente? |
+| Municípios | API de Localidades do IBGE | Jaboatão dos Guararapes, PE |
+| Feriados no Brasil | Calendário da BrasilAPI; reserva de datas fixas em leis federais | Próximos feriados nacionais de 2026 |
+
+Para estas consultas não é necessário contratar uma API ou fornecer sua
+chave ao navegador. As fontes públicas têm quotas e podem falhar. A
+BrasilAPI não substitui a verificação de expediente local ou ponto facultativo;
+o agente IBGE identifica o município, não fornece população ou endereço.
+Nenhuma dessas ferramentas consome Workers AI. O painel chama
+`GET /v1/agentes` para listar e `POST /v1/agentes` para consultar dados
+públicos, com CORS da origem configurada. CORS não autentica clientes fora
+do navegador: use limites de tráfego no Cloudflare para o endpoint público
+se houver uso significativo, tal como para o chat. Para integrações
+servidor a servidor, use `POST /v1/consulta` com autenticação e
+`GET /v1/openapi.json`. Os valores aceitos para `tool` são
+`auto`, `nasa`, `cambio`, `ibge` e `feriados`.
+
+Publique e valide o Worker de destino antes de atualizar o frontend.
+Se o Pages for atualizado sozinho, o painel informa que os agentes estão
+indisponíveis e não altera o comportamento do chat existente.
