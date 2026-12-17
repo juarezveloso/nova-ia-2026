@@ -1640,9 +1640,9 @@ const PARECE_TEMPO_REAL = /ptax|d[óo]lar|dolar|euro|c[âa]mbio|cota[çc][ãa]o|
 // enquanto uma nova versão não é implantada. Use os horários oficiais e links
 // do próprio shopping/cinema para não devolver uma resposta genérica.
 function respostaLocalShopping(texto) {
-  const q = String(texto || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
-  if (!/\\bshopping recife\\b/.test(q) ||
-      !/\\b(horario|funcionamento|ingresso|ingressos|cinema|filme|sessao|evento)\\b/.test(q)) return null;
+  const q = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (!/\bshopping recife\b/.test(q) ||
+      !/\b(horario|funcionamento|ingresso|ingressos|cinema|filme|sessao|evento)\b/.test(q)) return null;
 
   const agora = new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Recife', dateStyle: 'short', timeStyle: 'short'
@@ -1650,15 +1650,15 @@ function respostaLocalShopping(texto) {
   const fontes = [
     { titulo: 'Shopping Recife — horários e informações oficiais', url: 'https://www.shoppingrecife.com.br/sobre/' }
   ];
-  let reply = 'Consultei as informações oficiais do Shopping Recife em ' + agora + '.\\n\\n' +
+  let reply = 'Consultei as informações oficiais do Shopping Recife em ' + agora + '.\n\n' +
     'O horário normal informado é: de segunda a sábado, das 9h às 22h; aos domingos, das 12h às 21h. Em feriados, o shopping orienta consultar a programação, pois o horário pode mudar.';
 
-  if (/\\b(ingresso|ingressos|cinema|filme|sessao)\\b/.test(q)) {
-    reply += '\\n\\nO shopping não cobra ingresso para entrar. Se você quis dizer o cinema UCI Kinoplex, os preços e as sessões variam conforme o filme, o dia e o horário; confira e compre no site oficial da UCI.';
+  if (/\b(ingresso|ingressos|cinema|filme|sessao)\b/.test(q)) {
+    reply += '\n\nO shopping não cobra ingresso para entrar. Se você quis dizer o cinema UCI Kinoplex, os preços e as sessões variam conforme o filme, o dia e o horário; confira e compre no site oficial da UCI.';
     fontes.push({ titulo: 'UCI Kinoplex Shopping Recife — sessões e ingressos', url: 'https://ucicinemas.com.br/Cinemas/UCI-Kinoplex-Shopping-Recife' });
   }
-  if (/\\b(evento|ingresso|ingressos)\\b/.test(q)) {
-    reply += '\\n\\nPara ingresso de um evento específico, diga o nome da atração para eu procurar a página de venda correta.';
+  if (/\b(evento|ingresso|ingressos)\b/.test(q)) {
+    reply += '\n\nPara ingresso de um evento específico, diga o nome da atração para eu procurar a página de venda correta.';
   }
   return { reply: reply, fontes: fontes };
 }
