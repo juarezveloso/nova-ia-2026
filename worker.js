@@ -1381,7 +1381,7 @@ async function consultarShoppingRecife(pergunta) {
   const q = semAcento(pergunta);
   const urlSobre = 'https://www.shoppingrecife.com.br/sobre/';
   const urlCinema = 'https://ucicinemas.com.br/Cinemas/UCI-Kinoplex-Shopping-Recife/info';
-  const querCinema = /\\b(?:ingresso|cinema|filme|sessao)\\b/.test(q);
+  const querCinema = /\b(?:ingresso|cinema|filme|sessao)\b/.test(q);
 
   const [paginaMall, paginaCinema] = await Promise.all([
     buscarTexto(urlSobre, { signal: AbortSignal.timeout(PRAZO_BUSCA), apenasTexto: true })
@@ -1397,7 +1397,7 @@ async function consultarShoppingRecife(pergunta) {
   let confirmou = false;
   if (paginaMall) {
     const texto = limparTags(paginaMall);
-    const horario = texto.match(/Funcionamos de segunda a sábado,[^.]*\\.\\s*Domingos,[^.]*\\.\\s*Feriados, consulte a programação\\./i);
+    const horario = texto.match(/Funcionamos de segunda a sábado,[^.]*\.\s*Domingos,[^.]*\.\s*Feriados, consulte a programação\./i);
     if (horario) {
       linhas.push('Horário do shopping: ' + horario[0]);
       confirmou = true;
@@ -1432,17 +1432,17 @@ async function consultarShoppingRecife(pergunta) {
   } else if (querCinema) {
     linhas.push('Não consegui abrir agora a página oficial de ingressos do cinema UCI.');
     fontes.push({ titulo: 'UCI Kinoplex — Shopping Recife', url: urlCinema });
-  } else if (/\\bingressos?\\b/.test(q)) {
+  } else if (/\bingressos?\b/.test(q)) {
     linhas.push('Ingressos para eventos dependem da atração. Envie o nome do evento para eu procurar a página oficial correspondente.');
   }
 
   if (!fontes.length) fontes.push({ titulo: 'Shopping Recife — site oficial', url: 'https://www.shoppingrecife.com.br/' });
-  return consultaResultado(linhas.join('\\n\\n'), fontes, confirmou ? 'confirmado' : 'nao_confirmado');
+  return consultaResultado(linhas.join('\n\n'), fontes, confirmou ? 'confirmado' : 'nao_confirmado');
 }
 
 function classificarConsulta(pergunta) {
   const q = semAcento(pergunta);
-  if (/\\bshopping recife\\b/.test(q) && /\\b(?:horario|funcionamento|ingresso|cinema|filme|sessao|evento)\\b/.test(q)) return 'shopping-recife';
+  if (/\bshopping recife\b/.test(q) && /\b(?:horario|funcionamento|ingresso|cinema|filme|sessao|evento)\b/.test(q)) return 'shopping-recife';
   if (/\b(?:feriados?|calendario nacional)\b/.test(q)) return 'feriados';
   if (consultaTemChaveIbge(pergunta)) return 'ibge';
   // NASA and named missions take precedence over a hypothetical exchange-rate term.
