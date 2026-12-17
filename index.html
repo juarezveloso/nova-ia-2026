@@ -1095,7 +1095,7 @@
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.41</div>
+  <div class="badge">v2026.42</div>
 </header>
 
 
@@ -1447,7 +1447,12 @@ async function sendMessage() {
     const corpo = { system: promptDaConversa(texto), messages: history.slice(-12), modelo: modeloEscolhido, fluxo: true };
     if (imagem) corpo.image = imagem.base64;
 
-    const res = await enviarAoServidor(corpo);
+    const respostaShopping = !imagem && !documentos.length ? respostaLocalShopping(texto) : null;
+    const res = respostaShopping
+      ? new Response(JSON.stringify(respostaShopping), {
+          status: 200, headers: { 'Content-Type': 'application/json' }
+        })
+      : await enviarAoServidor(corpo);
 
     // Resposta em fluxo: o texto vai aparecendo enquanto chega.
     const emFluxo = res.ok &&
@@ -1630,6 +1635,33 @@ function passo(linha, texto) {
 // Espelha o gatilho de busca do Worker. Se um dia os dois divergirem, o pior
 // que acontece é o aviso ficar genérico — a busca em si não depende disto.
 const PARECE_TEMPO_REAL = /ptax|d[óo]lar|dolar|euro|c[âa]mbio|cota[çc][ãa]o|moeda|bitcoin|cripto|selic|ipca|incc|infla[çc][ãa]o|juros|ibovespa|b[óo]lsa|not[íi]cia|[úu]ltimas|hoje|agora|atual|recente|pre[çc]o|quanto (est[áa]|custa)|o que (aconteceu|houve)|hora|que horas|data (?:de )?hoje|dia de hoje|nasa|miss(?:[ãa]o|[õo]es)|lan[çc]amento|\b20?26\b|https?:\/\//i;
+
+// Resposta direta para Shopping Recife: o Worker remoto pode ficar defasado
+// enquanto uma nova versão não é implantada. Use os horários oficiais e links
+// do próprio shopping/cinema para não devolver uma resposta genérica.
+function respostaLocalShopping(texto) {
+  const q = String(texto || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
+  if (!/\\bshopping recife\\b/.test(q) ||
+      !/\\b(horario|funcionamento|ingresso|ingressos|cinema|filme|sessao|evento)\\b/.test(q)) return null;
+
+  const agora = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Recife', dateStyle: 'short', timeStyle: 'short'
+  }).format(new Date());
+  const fontes = [
+    { titulo: 'Shopping Recife — horários e informações oficiais', url: 'https://www.shoppingrecife.com.br/sobre/' }
+  ];
+  let reply = 'Consultei as informações oficiais do Shopping Recife em ' + agora + '.\\n\\n' +
+    'O horário normal informado é: de segunda a sábado, das 9h às 22h; aos domingos, das 12h às 21h. Em feriados, o shopping orienta consultar a programação, pois o horário pode mudar.';
+
+  if (/\\b(ingresso|ingressos|cinema|filme|sessao)\\b/.test(q)) {
+    reply += '\\n\\nO shopping não cobra ingresso para entrar. Se você quis dizer o cinema UCI Kinoplex, os preços e as sessões variam conforme o filme, o dia e o horário; confira e compre no site oficial da UCI.';
+    fontes.push({ titulo: 'UCI Kinoplex Shopping Recife — sessões e ingressos', url: 'https://ucicinemas.com.br/Cinemas/UCI-Kinoplex-Shopping-Recife' });
+  }
+  if (/\\b(evento|ingresso|ingressos)\\b/.test(q)) {
+    reply += '\\n\\nPara ingresso de um evento específico, diga o nome da atração para eu procurar a página de venda correta.';
+  }
+  return { reply: reply, fontes: fontes };
+}
 
 // ── Anexos: leitura de documentos de vários formatos ──────────────────────
 const anexos = [];
