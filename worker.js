@@ -1377,8 +1377,72 @@ function dataBrasilia() {
 function dataPt(data) { return data.split('-').reverse().join('/'); }
 function taxaValida(v) { return (typeof v === 'number' || typeof v === 'string') && Number.isFinite(Number(v)) && Number(v) > 0; }
 
+async function consultarShoppingRecife(pergunta) {
+  const q = semAcento(pergunta);
+  const urlSobre = 'https://www.shoppingrecife.com.br/sobre/';
+  const urlCinema = 'https://ucicinemas.com.br/Cinemas/UCI-Kinoplex-Shopping-Recife/info';
+  const querCinema = /\\b(?:ingresso|cinema|filme|sessao)\\b/.test(q);
+
+  const [paginaMall, paginaCinema] = await Promise.all([
+    buscarTexto(urlSobre, { signal: AbortSignal.timeout(PRAZO_BUSCA), apenasTexto: true })
+      .catch(function () { return null; }),
+    querCinema
+      ? buscarTexto(urlCinema, { signal: AbortSignal.timeout(PRAZO_BUSCA), apenasTexto: true })
+        .catch(function () { return null; })
+      : Promise.resolve(null),
+  ]);
+
+  const fontes = [];
+  const linhas = ['Consulta realizada em ' + agoraNoBrasil() + '.'];
+  let confirmou = false;
+  if (paginaMall) {
+    const texto = limparTags(paginaMall);
+    const horario = texto.match(/Funcionamos de segunda a sábado,[^.]*\\.\\s*Domingos,[^.]*\\.\\s*Feriados, consulte a programação\\./i);
+    if (horario) {
+      linhas.push('Horário do shopping: ' + horario[0]);
+      confirmou = true;
+    } else {
+      linhas.push('A página oficial não mostrou os horários do shopping nesta consulta.');
+    }
+    fontes.push({ titulo: 'Shopping Recife — informações e horários', url: urlSobre });
+  } else {
+    linhas.push('Não consegui abrir agora a página oficial do Shopping Recife.');
+  }
+
+  if (querCinema && paginaCinema) {
+    const inicioPrecos = paginaCinema.lastIndexOf('FILMES 2D');
+    const fimPrecos = inicioPrecos >= 0
+      ? paginaCinema.toLowerCase().indexOf('horários', inicioPrecos)
+      : -1;
+    const blocoPrecos = inicioPrecos >= 0
+      ? limparTags(paginaCinema.slice(inicioPrecos, fimPrecos > inicioPrecos ? fimPrecos : inicioPrecos + 5000))
+      : '';
+    const posHorarios = paginaCinema.toLowerCase().lastIndexOf('horários');
+    const blocoHorario = posHorarios >= 0
+      ? limparTags(paginaCinema.slice(posHorarios, posHorarios + 900))
+      : '';
+    if (blocoPrecos) {
+      linhas.push('Se você quis ingressos para o cinema UCI, a página oficial informa estes valores de referência, sujeitos a sessão, feriado e alteração: ' + blocoPrecos.slice(0, 950));
+      confirmou = true;
+    } else {
+      linhas.push('Não consegui confirmar os preços atuais do cinema nesta consulta. Confira a programação oficial.');
+    }
+    if (blocoHorario) linhas.push('Horário informado pelo cinema: ' + blocoHorario.slice(0, 250));
+    fontes.push({ titulo: 'UCI Kinoplex — Shopping Recife, programação e preços', url: urlCinema });
+  } else if (querCinema) {
+    linhas.push('Não consegui abrir agora a página oficial de ingressos do cinema UCI.');
+    fontes.push({ titulo: 'UCI Kinoplex — Shopping Recife', url: urlCinema });
+  } else if (/\\bingressos?\\b/.test(q)) {
+    linhas.push('Ingressos para eventos dependem da atração. Envie o nome do evento para eu procurar a página oficial correspondente.');
+  }
+
+  if (!fontes.length) fontes.push({ titulo: 'Shopping Recife — site oficial', url: 'https://www.shoppingrecife.com.br/' });
+  return consultaResultado(linhas.join('\\n\\n'), fontes, confirmou ? 'confirmado' : 'nao_confirmado');
+}
+
 function classificarConsulta(pergunta) {
   const q = semAcento(pergunta);
+  if (/\\bshopping recife\\b/.test(q) && /\\b(?:horario|funcionamento|ingresso|cinema|filme|sessao|evento)\\b/.test(q)) return 'shopping-recife';
   if (/\b(?:feriados?|calendario nacional)\b/.test(q)) return 'feriados';
   if (consultaTemChaveIbge(pergunta)) return 'ibge';
   // NASA and named missions take precedence over a hypothetical exchange-rate term.
@@ -1479,6 +1543,7 @@ async function consultarCambio(pergunta) {
 }
 async function executarConsultaVerificada(pergunta, tool) {
   const tipo = tool === 'auto' ? classificarConsulta(pergunta) : tool;
+  if (tipo === 'shopping-recife') return consultarShoppingRecife(pergunta);
   if (tipo === 'nasa') return consultarNasa(pergunta);
   if (tipo === 'cambio') return consultarCambio(pergunta);
   if (tipo === 'ibge') return consultarIbge(pergunta);
@@ -1571,6 +1636,7 @@ const AGENTES_BEBI = [
   { id: 'cambio', nome: 'Câmbio', exemplo: 'Qual é a PTAX mais recente?' },
   { id: 'ibge', nome: 'Municípios do IBGE', exemplo: 'Jaboatão dos Guararapes, PE' },
   { id: 'feriados', nome: 'Feriados no Brasil', exemplo: 'Próximos feriados nacionais de 2026' },
+  { id: 'shopping-recife', nome: 'Shopping Recife', exemplo: 'Horários e ingressos do Shopping Recife' },
 ];
 const IDS_AGENTES = ['auto', ...AGENTES_BEBI.map(a => a.id)];
 const UFS = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
