@@ -878,7 +878,30 @@ function filtrarPorTermos(itens, termos) {
   });
 }
 
+function normalizarBuscaBebi(valor) {
+  return String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\btrumpo\b/g, 'trump').replace(/\bdoonsday\b/g, 'doomsday')
+    .replace(/\bvingadores\b/g, 'avengers').replace(/\bestados unidos\b|\busa\b/g, 'eua')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function fonteDoAssunto(pergunta, titulo) {
+  const q = normalizarBuscaBebi(pergunta);
+  const alvo = normalizarBuscaBebi(titulo).split(' ');
+  if (/\bdoomsday\b/.test(q) && /\bavengers\b/.test(q)) {
+    return alvo.includes('doomsday') || (alvo.includes('avengers') && alvo.includes('doutor') && alvo.includes('destino'));
+  }
+  if (/\btrump\b/.test(q) && /\b(presidente|presidencia|eleicao|eleito)\b/.test(q)) {
+    return alvo.includes('trump') && alvo.some(p => /^(presiden|elei|posse|mandato|retorno)/.test(p));
+  }
+  const termos = q.split(' ').filter(p => p.length >= 3 &&
+    !/^(qual|que|quem|como|quando|quais|foi|tem|seu|sua|esta|das|dos|uma|para|por|com|mais|esse|ate|agora|hoje|atual|atuais|ultimas?|recentes?|noticias?|buscar|busque|pesquise|sobre|quanto|faturamento|bilheteria|arrecadou|rendeu|mundial|valor|filme|preco|vendas|ano|total|acumulado)$/.test(p));
+  return !termos.length || termos.some(p => alvo.includes(p));
+}
+
 async function buscarNoticias(termos) {
+  termos = termos.replace(/\btrumpo\b/gi,'Trump').replace(/\bdoonsday\b/gi,'Doomsday');
+  if (/\bavengers\b/.test(normalizarBuscaBebi(termos)) && /\bdoomsday\b/i.test(termos) && /fatur|bilheter|arrecad/i.test(termos)) termos = 'Avengers Doomsday bilheteria';
   const busca = 'https://www.bing.com/news/search?q=' + encodeURIComponent(termos) +
     '&format=RSS&cc=br&setlang=pt-BR';
   const respostas = await Promise.all([busca, ...FEEDS_BRASIL].map(function (endereco) {
@@ -898,6 +921,7 @@ async function buscarNoticias(termos) {
   const locais = especificas.length ? filtrarPorTermos(todos, especificas.join(' ')) : todos;
   const vistos = new Set();
   return [...bing, ...locais].filter(function (item) {
+    if (!fonteDoAssunto(termos, item.titulo)) return false;
     const chave = semAcento(item.titulo);
     if (vistos.has(chave) || !/^https?:\/\//i.test(item.url)) return false;
     vistos.add(chave);
@@ -1146,7 +1170,7 @@ async function pesquisar(termos) {
     }).join('\n'));
     noticias.slice(0, 4).forEach(function (n) { fontes.push({ titulo: n.titulo, url: n.url }); });
   }
-  if (wiki && wiki.texto) {
+  if (wiki && wiki.texto && fonteDoAssunto(termos, wiki.titulo)) {
     partes.push('ENCICLOPÉDIA (' + wiki.titulo + '):\n' + wiki.texto);
     fontes.push({ titulo: 'Wikipédia: ' + wiki.titulo, url: wiki.url });
   }
@@ -1381,7 +1405,7 @@ async function consultarShoppingRecife(pergunta) {
   const q = semAcento(pergunta);
   const urlSobre = 'https://www.shoppingrecife.com.br/sobre/';
   const urlCinema = 'https://ucicinemas.com.br/Cinemas/UCI-Kinoplex-Shopping-Recife/info';
-  const querCinema = /\b(?:ingresso|cinema|filme|sessao)\b/.test(q);
+  const querCinema = /\b(?:ingressos?|cinema|filmes?|sessao|sessoes)\b/.test(q);
 
   const [paginaMall, paginaCinema] = await Promise.all([
     buscarTexto(urlSobre, { signal: AbortSignal.timeout(PRAZO_BUSCA), apenasTexto: true })
@@ -1442,7 +1466,7 @@ async function consultarShoppingRecife(pergunta) {
 
 function classificarConsulta(pergunta) {
   const q = semAcento(pergunta);
-  if (/\bshopping recife\b/.test(q) && /\b(?:horario|funcionamento|ingresso|cinema|filme|sessao|evento)\b/.test(q)) return 'shopping-recife';
+  if (/\bshopping recife\b/.test(q) && /\b(?:horarios?|funcionamento|ingressos?|cinema|filmes?|sessao|sessoes|eventos?)\b/.test(q)) return 'shopping-recife';
   if (/\b(?:feriados?|calendario nacional)\b/.test(q)) return 'feriados';
   if (consultaTemChaveIbge(pergunta)) return 'ibge';
   // NASA and named missions take precedence over a hypothetical exchange-rate term.
