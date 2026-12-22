@@ -1095,7 +1095,7 @@
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.42</div>
+  <div class="badge">v2026.43</div>
 </header>
 
 
@@ -1255,6 +1255,7 @@ const WORKER_URL = 'https://nova-ia-2026.juarez-veloso.workers.dev';
 const history = [];
 const systemPrompt = `Você é uma assistente avançada chamada "Bebi". Você é inteligente, curiosa, direta e fala em português brasileiro de forma natural e amigável.
 
+Nunca apresente a data da conversa como atualização do modelo. Não exiba comandos BUSCAR. Para fatos atuais, indique a data da fonte. Se o histórico contradisser uma fonte confiável, corrija o erro.
 Características:
 - Responde de forma clara, objetiva e útil
 - Usa linguagem natural e acessível
@@ -1447,9 +1448,17 @@ async function sendMessage() {
     const corpo = { system: promptDaConversa(texto), messages: history.slice(-12), modelo: modeloEscolhido, fluxo: true };
     if (imagem) corpo.image = imagem.base64;
 
-    const respostaShopping = !imagem && !documentos.length ? respostaLocalShopping(texto) : null;
-    const res = respostaShopping
-      ? new Response(JSON.stringify(respostaShopping), {
+    const simples = !imagem && !documentos.length;
+    const referencia = simples && referenciaBebi(texto);
+    const respostaDireta = simples && (respostaLocalShopping(texto) || referencia);
+    if (simples && !respostaDireta) {
+      corpo.messages[corpo.messages.length - 1] = { role:'user', content:texto.replace(/\btrumpo\b/gi, 'Trump').replace(/\bdoonsday\b/gi, 'Doomsday') };
+    }
+    if (referencia && /\b(?:buscar|notícias?|noticias?|manchetes?)\b/i.test(texto)) {
+      await acrescentarManchetesBebi(referencia, texto);
+    }
+    const res = respostaDireta
+      ? new Response(JSON.stringify(respostaDireta), {
           status: 200, headers: { 'Content-Type': 'application/json' }
         })
       : await enviarAoServidor(corpo);
@@ -1459,6 +1468,7 @@ async function sendMessage() {
       (res.headers.get('content-type') || '').indexOf('text/plain') !== -1 && res.body;
     if (emFluxo) {
       const r = await lerEmFluxo(res, typingEl);
+      if (simples) conferirBuscaBebi(texto, r, 'texto');
       const separado = separarAprendizado(r.texto);
       const resposta = separado.texto || 'Não veio resposta. Tente de novo.';
       const aprendidos = projetoAtual ? [] : aprenderFatos(separado.fatos);
@@ -1503,6 +1513,7 @@ async function sendMessage() {
       erro.doModelo = true;
       throw erro;
     } else {
+      if (simples && !respostaDireta) conferirBuscaBebi(texto, data, 'reply');
       const bruto = data.reply || 'Não consegui processar sua pergunta. Tente novamente.';
       const separado = separarAprendizado(bruto);
       const reply = separado.texto || 'Não veio resposta. Tente de novo.';
@@ -1584,7 +1595,7 @@ function criarListaDeFontes(fontes) {
   caixa.className = "fontes-msg";
   const titulo = document.createElement("div");
   titulo.className = "fontes-titulo";
-  titulo.textContent = "🌐 consultado na internet agora:";
+  titulo.textContent = "🌐 Fontes e referências";
   caixa.appendChild(titulo);
   const vistos = {};
   fontes.slice(0, 5).forEach(function (f) {
@@ -1639,18 +1650,91 @@ const PARECE_TEMPO_REAL = /ptax|d[óo]lar|dolar|euro|c[âa]mbio|cota[çc][ãa]o|
 // Resposta direta para Shopping Recife: o Worker remoto pode ficar defasado
 // enquanto uma nova versão não é implantada. Use os horários oficiais e links
 // do próprio shopping/cinema para não devolver uma resposta genérica.
+function normalizarBuscaBebi(valor) {
+  return String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\btrumpo\b/g, 'trump').replace(/\bdoonsday\b/g, 'doomsday')
+    .replace(/\bvingadores\b/g, 'avengers').replace(/\bestados unidos\b|\busa\b/g, 'eua')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function fonteDoAssunto(pergunta, titulo) {
+  const q = normalizarBuscaBebi(pergunta);
+  const alvo = normalizarBuscaBebi(titulo).split(' ');
+  if (/\bdoomsday\b/.test(q) && /\bavengers\b/.test(q)) {
+    return alvo.includes('doomsday') || (alvo.includes('avengers') && alvo.includes('doutor') && alvo.includes('destino'));
+  }
+  if (/\btrump\b/.test(q) && /\b(presidente|presidencia|eleicao|eleito)\b/.test(q)) {
+    return alvo.includes('trump') && alvo.some(p => /^(presiden|elei|posse|mandato|retorno)/.test(p));
+  }
+  const termos = q.split(' ').filter(p => p.length >= 3 &&
+    !/^(qual|que|quem|como|quando|quais|foi|tem|seu|sua|esta|das|dos|uma|para|por|com|mais|esse|ate|agora|hoje|atual|atuais|ultimas?|recentes?|noticias?|buscar|busque|pesquise|sobre|quanto|faturamento|bilheteria|arrecadou|rendeu|mundial|valor|filme|preco|vendas|ano|total|acumulado)$/.test(p));
+  return !termos.length || termos.some(p => alvo.includes(p));
+}
+
+function referenciaBebi(pergunta) {
+  const q = normalizarBuscaBebi(pergunta);
+  if (/\bavengers\b/.test(q) && /\bdoomsday\b/.test(q) &&
+      /\b(fatur\w*|bilheteria|arrecad\w*|rendeu|vendeu|receita|vendas)\b/.test(q) &&
+      !/\b(brasil|china|somente|compar\w*|orcamento|lucro)\b/.test(q)) {
+    return {
+      reply: 'Vingadores: Doomsday arrecadou US$ 977,2 milhões no mundo no fim de semana de estreia, segundo a Disney em 20/12/2026. Esse valor cobre a abertura. Não tenho um acumulado mundial mais recente confirmado.',
+      fontes: [{titulo:'Disney — bilheteria mundial de abertura', url:'https://thewaltdisneycompany.com/news/avengers-doomsday-record-box-office-opening/'},
+        {titulo:'The Numbers — acompanhamento de Avengers: Doomsday',url:'https://www.the-numbers.com/movie/Avengers-Doomsday-%282026%29'}]
+    };
+  }
+  const eua = /\b(eua|americano|americana|norte americano|trump|biden|kamala harris)\b/.test(q);
+  if (!eua || /\b(19\d\d|200\d|201[0-5]|2028|203\d|proxim\w*|candidat\w*|economia|tarifa\w*|guerra|impeachment|politica externa|proposta\w*|discurso|medidas|fez|disse)\b/.test(q)) return null;
+  if (/\b(noticias?|manchetes?)\b/.test(q) && !/\beleicao presidencial\b/.test(q)) return null;
+  if (/\b(quem e o presidente|quem foi presidente|presidente atual|atual presidente|quem governa)\b/.test(q) && !/\beua\b/.test(q) && !/\b(trump|biden)\b/.test(q)) return null;
+  const cargo = /\b(presidente|presidencia|presidencial|governa|reeleit\w*|eleit[oa]|eleicao|eleicoes|mandatos?|tomou posse|voltou ao poder)\b/.test(q);
+  if (!cargo || !/\b(quem|qual|quando|quantos|voltou|novamente|de novo|reeleit\w*|eleit[oa]|eleicao|eleicoes|mandatos?|atual|hoje|agora|presidente d[oa]s? eua|trump e presidente|biden e presidente)\b/.test(q)) return null;
+  return {
+    reply: 'Donald Trump voltou à Presidência dos Estados Unidos em 20 de janeiro de 2025 como 47º presidente. JD Vance assumiu a Vice-Presidência. Na eleição de 2024, Trump venceu Kamala Harris por 312 a 226 votos no Colégio Eleitoral.\n\nTrump já havia sido o 45º presidente de 2017 a 2021. Joe Biden venceu a eleição de 2020 e governou de 2021 a 2025. Por isso os dois mandatos de Trump têm números diferentes. Em 22/12/2026, o portal oficial dos EUA identificava Trump como presidente.',
+    fontes: [{titulo:'USA.gov — presidente e vice-presidente',url:'https://www.usa.gov/presidents'},
+      {titulo:'Arquivos Nacionais dos EUA — eleição de 2024',url:'https://www.archives.gov/electoral-college/2024'},
+      {titulo:'Casa Branca — 45º e 47º presidente',url:'https://www.whitehouse.gov/administration/donald-j-trump/'},
+      {titulo:'Arquivos Nacionais dos EUA — eleição de 2020',url:'https://www.archives.gov/electoral-college/2020'}]
+  };
+}
+
+function conferirBuscaBebi(texto, dados, campo) {
+  dados[campo] = String(dados[campo] || '').replace(/^\s*BUSCAR:.*$/gim, '').trim();
+  if (!Array.isArray(dados.fontes) || !dados.fontes.length) return;
+  const generica = /não consegui confirmar|não foi possível confirmar/i.test(dados[campo]);
+  if (!generica && !/\b(fatur\w*|bilheteria|arrecad\w*|noticias?|manchetes?)\b/.test(normalizarBuscaBebi(texto))) return;
+  dados.fontes = dados.fontes.filter(f => f && fonteDoAssunto(texto, f.titulo));
+  if (!dados.fontes.length) dados[campo] = 'Os resultados encontrados não correspondem ao assunto da pergunta. Não consegui verificar essa informação nas fontes disponíveis.';
+}
+
+async function acrescentarManchetesBebi(ref, texto) {
+  const controle = new AbortController();
+  const prazo = setTimeout(() => controle.abort(), 8000);
+  try {
+    const assunto = normalizarBuscaBebi(texto).includes('doomsday') ? 'Avengers Doomsday bilheteria' : 'eleição presidencial EUA Trump Harris 2024';
+    const res = await fetch(WORKER_URL, {method:'POST', signal:controle.signal, headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({messages:[{role:'user', content:'Notícias sobre ' + assunto}],modelo:'rapido',fluxo:false})});
+    if (!res.ok) throw new Error();
+    const dados = await res.json();
+    const relevantes = (dados.fontes || []).filter(f => f && /^https?:\/\//i.test(f.url) &&
+      fonteDoAssunto(assunto, f.titulo) && (assunto.includes('Doomsday') || /\b(2024|harris)\b/i.test(f.titulo))).slice(0,2);
+    if (!relevantes.length) throw new Error();
+    ref.reply += '\n\nManchetes relacionadas\n' + relevantes.map(f => '• ' + f.titulo).join('\n');
+    ref.fontes.splice(2,0,...relevantes);
+  } catch {
+    ref.reply += '\n\nNão consegui verificar novas manchetes. As referências acima são datadas.';
+  } finally { clearTimeout(prazo); }
+}
+
 function respostaLocalShopping(texto) {
   const q = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (!/\bshopping recife\b/.test(q) ||
-      !/\b(horario|funcionamento|ingresso|ingressos|cinema|filme|sessao|evento)\b/.test(q)) return null;
+      !/\b(horarios?|funcionamento|ingresso|ingressos|cinema|filme|sessao|evento)\b/.test(q)) return null;
 
-  const agora = new Intl.DateTimeFormat('pt-BR', {
-    timeZone: 'America/Recife', dateStyle: 'short', timeStyle: 'short'
-  }).format(new Date());
+
   const fontes = [
     { titulo: 'Shopping Recife — horários e informações oficiais', url: 'https://www.shoppingrecife.com.br/sobre/' }
   ];
-  let reply = 'Consultei as informações oficiais do Shopping Recife em ' + agora + '.\n\n' +
+  let reply = 'Shopping Recife — horários habituais registrados em 17/12/2026.\n\n' +
     'O horário normal informado é: de segunda a sábado, das 9h às 22h; aos domingos, das 12h às 21h. Em feriados, o shopping orienta consultar a programação, pois o horário pode mudar.';
 
   if (/\b(ingresso|ingressos|cinema|filme|sessao)\b/.test(q)) {
@@ -4018,7 +4102,7 @@ function atualizarEstadoDaRede() {
   if (texto) texto.textContent = online ? 'Online' : 'Sem internet';
   if (extra) {
     extra.textContent = online
-      ? ' — base atualizada até 2026'
+      ? ' — confira as datas das fontes'
       : ' — dá para ler, anexar e gerar arquivos';
   }
 }
