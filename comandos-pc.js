@@ -32,7 +32,9 @@ const comandosPC = (() => {
       return naWeb ? 'outlook-web' : 'outlook';
     }
 
-    const app = comando.match(/^(?:abra|abrir|abre)(?: no pc)? (?:(?:o|a) )?(.+)$/)?.[1];
+    const app = pedidoOutlook.match(
+      /^(?:(?:(?:voce )?(?:pode|poderia|consegue)|quero|gostaria de|preciso) abrir|abrir|abra|abre)(?: no pc)? (?:(?:o|a) )?(.+?)(?: para mim| pra mim)?(?: no (?:meu )?(?:pc|windows|computador))?$/
+    )?.[1];
     if (app) return Object.keys(aplicativos).find((id) => aplicativos[id].includes(app.replace(/-/g, ' '))) || null;
 
     if (/^(?:ligar|ligue) (?:o |meu )?(?:pc|windows|computador)$/.test(comando)) return 'ligar';
@@ -53,6 +55,10 @@ const comandosPC = (() => {
     const outlook = acao === 'outlook' || acao === 'outlook-web';
     const windows = /^win/i.test(navigator.userAgentData?.platform || navigator.platform);
     const abrirOutlookWeb = outlook && (acao === 'outlook-web' || !windows);
+    if (!windows && !abrirOutlookWeb) {
+      appendMessage('ai', 'Para executar esse comando, abra a Bebi no próprio PC com Windows e instale o assistente local.');
+      return;
+    }
     const mensagem = abrirOutlookWeb ? 'Abrindo o Outlook na web. Se a aba não abrir, use o botão abaixo.'
       : acao === 'desligar' || acao === 'reiniciar'
       ? 'Salve seus arquivos antes de continuar. O Windows pedirá confirmação.'
@@ -87,7 +93,7 @@ const comandosPC = (() => {
     // O envio acontece durante o clique ou Enter do usuário, antes de qualquer
     // chamada ao Worker. O cartão também permite repetir a abertura.
     if (abrirOutlookWeb && navigator.onLine) window.open(OUTLOOK_WEB, '_blank', 'noopener,noreferrer');
-    else if (outlook && !abrirOutlookWeb) window.location.assign(abrir.href);
+    else if (windows && !['desligar', 'reiniciar', 'bloquear'].includes(acao)) window.location.assign(abrir.href);
   }
 
   return { reconhecer, mostrar };
