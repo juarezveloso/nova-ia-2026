@@ -61,14 +61,20 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type',
 };
 
-async function lerPresidenciaEUA() {
-  const fonte = 'https://www.usa.gov/presidents';
+async function lerPresidenciaEUA(fonte) {
   const res = await fetch(fonte, {
-    redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(6500),
-    headers: {'Cache-Control':'no-cache', 'Accept':'text/html'}
+    redirect: 'error', cf: {cacheTtl:0}, signal: AbortSignal.timeout(7000),
+    headers: {'User-Agent':'NovaIA2026/1.0', 'Cache-Control':'no-cache', 'Accept':'text/html'}
   });
   if (!res.ok || !/text\/html/i.test(res.headers.get('Content-Type') || '')) throw new Error('Fonte indisponível');
-  const html = await lerTextoLimitado(res, 512 * 1024);
+  const html = await lerTextoLimitado(res, 1024 * 1024);
+  if (fonte === 'https://www.whitehouse.gov/administration/') {
+    const meta = html.match(/<meta\s+name=["']description["']\s+content=["']([^"]+)"/i)?.[1] || '';
+    const nome = meta.match(/\babout President ([\p{L}.' -]{2,90}),/iu)?.[1];
+    const vice = meta.match(/\bVice President ([\p{L}.' -]{2,90}),/iu)?.[1];
+    if (!nome) throw new Error('Formato inesperado');
+    return {presidente:nome,vice:vice || null,fonte,verificadoEm:new Date().toISOString()};
+  }
   const texto = limparTags(html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' '));
   const presidente = texto.match(/\bcurrent president of the United States is ([\p{L}()'’ -]{2,90}(?:\.\s[\p{L}()'’ -]+)*)\.(?=\s|$)/iu);
   const vice = texto.match(/\bcurrent vice president of the United States is ([\p{L}()'’ -]{2,90}(?:\.\s[\p{L}()'’ -]+)*)\.(?=\s|$)/iu);
@@ -84,8 +90,10 @@ export default {
       const headers = { ...CORS, 'Access-Control-Allow-Methods':'GET, OPTIONS' };
       if (request.method === 'OPTIONS') return new Response(null, {status:204, headers});
       if (request.method !== 'GET') return respostaApi({error:'Use GET'}, 405, headers);
-      try { return respostaApi(await lerPresidenciaEUA(), 200, headers); }
-      catch { return respostaApi({error:'Não foi possível verificar a Presidência no USA.gov.'}, 503, headers); }
+      try {
+        const resultado = await Promise.any(['https://www.usa.gov/presidents','https://www.whitehouse.gov/administration/'].map(lerPresidenciaEUA));
+        return respostaApi(resultado, 200, headers);
+      } catch { return respostaApi({error:'Fontes oficiais indisponíveis'},503,headers); }
     }
     if (url.pathname === '/v1/openapi.json') {
       return request.method === 'GET'
