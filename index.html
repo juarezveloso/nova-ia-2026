@@ -1095,7 +1095,7 @@
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.44</div>
+  <div class="badge">v2026.45</div>
 </header>
 
 
@@ -1689,7 +1689,7 @@ async function verificarPresidencia(ref) {
   }
   let atual;
   try {
-    const d = await ler(WORKER_URL + '/v1/presidencia-eua', AbortSignal.timeout(11500));
+    const d = await ler(WORKER_URL + '/v1/presidencia-eua?consulta=' + Date.now(), AbortSignal.timeout(11500));
     const idade = Date.now() - Date.parse(d.verificadoEm);
     const casa = 'https://www.whitehouse.gov/administration/';
     if (![oficial,casa].includes(d.fonte) || !d.presidente || !Number.isFinite(idade) || Math.abs(idade) > 120000) throw new Error();
