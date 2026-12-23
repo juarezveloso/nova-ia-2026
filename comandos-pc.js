@@ -10,12 +10,6 @@ const comandosPC = (() => {
     bloco: ['bloco de notas', 'notepad'],
     downloads: ['downloads', 'pasta downloads', 'pasta de downloads'],
   };
-  const titulos = {
-    outlook: 'Abrir o Outlook', navegador: 'Abrir o navegador padrão', chrome: 'Abrir o Chrome',
-    edge: 'Abrir o Edge', firefox: 'Abrir o Firefox', calculadora: 'Abrir a Calculadora',
-    bloco: 'Abrir o Bloco de Notas', downloads: 'Abrir Downloads', desligar: 'Desligar o PC',
-    reiniciar: 'Reiniciar o PC', bloquear: 'Bloquear o PC',
-  };
 
   function reconhecer(texto) {
     const comando = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -63,52 +57,17 @@ const comandosPC = (() => {
       appendMessage('ai', 'Para executar esse comando, abra a Bebi no próprio PC com Windows e instale o assistente local.');
       return;
     }
-    const mensagem = abrirOutlookWeb ? 'Abrindo o Outlook na web. Se a aba não abrir, use o botão abaixo.'
-      : acao === 'desligar' || acao === 'reiniciar'
-      ? 'Salve seus arquivos antes de continuar. O Windows pedirá confirmação.'
-      : acao === 'bloquear'
-      ? 'Autorize o navegador a abrir Bebi PC e confirme o bloqueio no Windows. Se a janela não aparecer, clique em Bloquear o PC. Se o navegador pedir um aplicativo, instale o assistente para Windows pelo botão abaixo.'
-      : 'Confirme a ação na janela do assistente local.';
+    if (abrirOutlookWeb) {
+      appendMessage('ai', 'Solicitei a abertura do Outlook na web.');
+      window.open(OUTLOOK_WEB, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const calculadora = acao === 'calculadora';
-    const bolha = appendMessage('ai', calculadora ? 'Clique em Abrir a Calculadora e autorize o navegador a abrir o aplicativo. Se o Windows não oferecer essa opção, tente pelo assistente local.' : mensagem);
-    const acoes = document.createElement('div');
-    acoes.className = 'dispositivos-acoes';
-    const abrir = document.createElement('a');
-    abrir.className = 'btn-baixar destaque';
-    abrir.textContent = titulos[outlook ? 'outlook' : acao];
-    abrir.href = 'bebi-pc://executar/' + (outlook ? 'outlook' : acao);
-    const instalar = document.createElement('a');
-    instalar.className = 'btn-baixar';
-    instalar.textContent = 'Instalar assistente para Windows';
-    instalar.href = 'bebi-pc.ps1';
-    instalar.download = 'bebi-pc.ps1';
-    if (calculadora) {
-      const nativo = document.createElement('a');
-      nativo.href = 'calculator:';
-      nativo.className = 'btn-baixar destaque';
-      nativo.textContent = 'Abrir a Calculadora';
-      acoes.append(nativo);
-      abrir.textContent = 'Usar assistente local';
-    }
-    acoes.append(abrir);
-    if (outlook) {
-      const web = document.createElement('a');
-      web.className = 'btn-baixar';
-      web.textContent = 'Abrir Outlook na web';
-      web.href = OUTLOOK_WEB;
-      web.target = '_blank';
-      web.rel = 'noopener noreferrer';
-      acoes.append(web);
-    }
-    acoes.append(instalar);
-    bolha.appendChild(acoes);
-    const msgs = document.getElementById('messages');
-    msgs.scrollTop = msgs.scrollHeight;
-
-    // O envio acontece durante o clique ou Enter do usuário, antes de qualquer
-    // chamada ao Worker. O cartão também permite repetir a abertura.
-    if (abrirOutlookWeb && navigator.onLine) window.open(OUTLOOK_WEB, '_blank', 'noopener,noreferrer');
-    else if (windows && !['calculadora', 'desligar', 'reiniciar'].includes(acao)) window.location.assign(abrir.href);
+    const mensagem = calculadora
+      ? 'Solicitei a abertura da Calculadora. Se o navegador pedir, confirme a abertura.'
+      : 'Confirme a ação na janela Bebi PC do Windows.';
+    appendMessage('ai', mensagem);
+    window.location.assign(calculadora ? 'calculator:' : 'bebi-pc://executar/' + acao);
   }
 
   return { reconhecer, mostrar };
