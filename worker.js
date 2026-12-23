@@ -63,10 +63,11 @@ const CORS = {
 
 async function lerPresidenciaEUA(fonte) {
   const res = await fetch(fonte, {
-    redirect: 'error', cf: {cacheTtl:0}, signal: AbortSignal.timeout(7000),
+    redirect: 'manual', cf: {cacheTtl:0}, signal: AbortSignal.timeout(7000),
     headers: {'User-Agent':'NovaIA2026/1.0', 'Cache-Control':'no-cache', 'Accept':'text/html'}
   });
-  if (!res.ok || !/text\/html/i.test(res.headers.get('Content-Type') || '')) throw new Error('Fonte indisponível');
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  if (!/text\/html/i.test(res.headers.get('Content-Type') || '')) throw new Error('Formato inesperado');
   const html = await lerTextoLimitado(res, 1024 * 1024);
   if (fonte === 'https://www.whitehouse.gov/administration/') {
     const meta = html.match(/<meta\s+name=["']description["']\s+content=["']([^"]+)"/i)?.[1] || '';
@@ -93,7 +94,10 @@ export default {
       try {
         const resultado = await Promise.any(['https://www.usa.gov/presidents','https://www.whitehouse.gov/administration/'].map(lerPresidenciaEUA));
         return respostaApi(resultado, 200, headers);
-      } catch { return respostaApi({error:'Fontes oficiais indisponíveis'},503,headers); }
+       } catch (erro) {
+        const motivos = (erro.errors || []).map(e => /^HTTP \d{3}$|^Formato inesperado$|^Não foi possível identificar o presidente$/.test(e.message) ? e.message : e.name);
+        return respostaApi({error:'Fontes oficiais indisponíveis',motivos},503,headers);
+      }
     }
     if (url.pathname === '/v1/openapi.json') {
       return request.method === 'GET'
