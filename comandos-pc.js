@@ -40,6 +40,9 @@ const comandosPC = (() => {
 
     if (/^(?:ligar|ligue) (?:o |meu )?(?:pc|windows|computador)$/.test(comando)) return 'ligar';
 
+    const bloquearPC = /^(?:(?:voce )?(?:pode|poderia|consegue) |quero |preciso )?(?:bloquear|bloqueia|bloqueie|travar|trave|trava) (?:(?:o |a )?(?:meu |minha )?)?(?:pc|computador|windows|tela|sessao)(?: agora)?$/;
+    if (bloquearPC.test(pedidoOutlook)) return 'bloquear';
+
     const energia = comando.match(/^(desligar?|desligue|reiniciar?|reinicie|bloquear?|bloqueie)(?: (?:o |meu )?(?:pc|windows|computador))?$/)?.[1];
     if (energia?.startsWith('deslig')) return 'desligar';
     if (energia?.startsWith('reinici')) return 'reiniciar';
@@ -63,6 +66,8 @@ const comandosPC = (() => {
     const mensagem = abrirOutlookWeb ? 'Abrindo o Outlook na web. Se a aba não abrir, use o botão abaixo.'
       : acao === 'desligar' || acao === 'reiniciar'
       ? 'Salve seus arquivos antes de continuar. O Windows pedirá confirmação.'
+      : acao === 'bloquear'
+      ? 'Autorize o navegador a abrir Bebi PC e confirme o bloqueio no Windows. Se a janela não aparecer, clique em Bloquear o PC. Se o navegador pedir um aplicativo, instale o assistente para Windows pelo botão abaixo.'
       : 'Confirme a ação na janela do assistente local.';
     const calculadora = acao === 'calculadora';
     const bolha = appendMessage('ai', calculadora ? 'Clique em Abrir a Calculadora e autorize o navegador a abrir o aplicativo. Se o Windows não oferecer essa opção, tente pelo assistente local.' : mensagem);
@@ -103,7 +108,7 @@ const comandosPC = (() => {
     // O envio acontece durante o clique ou Enter do usuário, antes de qualquer
     // chamada ao Worker. O cartão também permite repetir a abertura.
     if (abrirOutlookWeb && navigator.onLine) window.open(OUTLOOK_WEB, '_blank', 'noopener,noreferrer');
-    else if (windows && !['calculadora', 'desligar', 'reiniciar', 'bloquear'].includes(acao)) window.location.assign(abrir.href);
+    else if (windows && !['calculadora', 'desligar', 'reiniciar'].includes(acao)) window.location.assign(abrir.href);
   }
 
   return { reconhecer, mostrar };
