@@ -95,7 +95,15 @@ try {
         'downloads' { Start-Process (Join-Path $env:windir 'explorer.exe') -ArgumentList 'shell:Downloads' }
         'desligar' { Start-Process (Join-Path $sistema 'shutdown.exe') -ArgumentList '/s', '/t', '0' }
         'reiniciar' { Start-Process (Join-Path $sistema 'shutdown.exe') -ArgumentList '/r', '/t', '0' }
-        'bloquear' { Start-Process (Join-Path $sistema 'rundll32.exe') -ArgumentList 'user32.dll,LockWorkStation' }
+        'bloquear' {
+            Add-Type -Namespace Bebi -Name Sessao -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+public static extern bool LockWorkStation();
+'@
+            if (!([Bebi.Sessao]::LockWorkStation())) {
+                throw 'O Windows recusou o bloqueio. Execute o assistente na sessao interativa do usuario. Voce tambem pode usar Windows + L.'
+            }
+        }
     }
 } catch {
     Informar ('Nao foi possivel concluir: ' + $_.Exception.Message) 'Error'
