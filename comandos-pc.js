@@ -24,6 +24,7 @@ const comandosPC = (() => {
       .replace(/^(?:bebi[, ]+)?(?:por favor[, ]+)?/, '')
       .replace(/[, ]+por favor[?]?$/, '')
       .replace(/[?]$/, '');
+    if (/^(?:(?:agora )?faca (?:com |cpom )?q(?:ue)? (?:ela|a bebi) )?(?:abra|abre|abrir|inicie) (?:a )?calculadora(?: do windows)?(?: agora)?$/.test(pedidoOutlook) || pedidoOutlook === 'calculadora') return 'calculadora';
     const naWeb = / (?:na web|no navegador|online)$/.test(pedidoOutlook);
     const destinoOutlook = pedidoOutlook.replace(/ (?:na web|no navegador|online)$/, '').match(
       /^(?:(?:pode|poderia|voce pode|voce poderia|consegue|voce consegue) abrir|(?:abra|abrir|abre)(?: no pc)?|(?:quero|gostaria de|preciso) abrir) (.+?)(?: para mim| pra mim)?(?: no (?:meu )?(?:pc|windows|computador))?$/
@@ -63,7 +64,8 @@ const comandosPC = (() => {
       : acao === 'desligar' || acao === 'reiniciar'
       ? 'Salve seus arquivos antes de continuar. O Windows pedirá confirmação.'
       : 'Confirme a ação na janela do assistente local.';
-    const bolha = appendMessage('ai', mensagem);
+    const calculadora = acao === 'calculadora';
+    const bolha = appendMessage('ai', calculadora ? 'Clique em Abrir a Calculadora e autorize o navegador a abrir o aplicativo. Se o Windows não oferecer essa opção, tente pelo assistente local.' : mensagem);
     const acoes = document.createElement('div');
     acoes.className = 'dispositivos-acoes';
     const abrir = document.createElement('a');
@@ -75,6 +77,14 @@ const comandosPC = (() => {
     instalar.textContent = 'Instalar assistente para Windows';
     instalar.href = 'bebi-pc.ps1';
     instalar.download = 'bebi-pc.ps1';
+    if (calculadora) {
+      const nativo = document.createElement('a');
+      nativo.href = 'calculator:';
+      nativo.className = 'btn-baixar destaque';
+      nativo.textContent = 'Abrir a Calculadora';
+      acoes.append(nativo);
+      abrir.textContent = 'Usar assistente local';
+    }
     acoes.append(abrir);
     if (outlook) {
       const web = document.createElement('a');
@@ -93,7 +103,7 @@ const comandosPC = (() => {
     // O envio acontece durante o clique ou Enter do usuário, antes de qualquer
     // chamada ao Worker. O cartão também permite repetir a abertura.
     if (abrirOutlookWeb && navigator.onLine) window.open(OUTLOOK_WEB, '_blank', 'noopener,noreferrer');
-    else if (windows && !['desligar', 'reiniciar', 'bloquear'].includes(acao)) window.location.assign(abrir.href);
+    else if (windows && !['calculadora', 'desligar', 'reiniciar', 'bloquear'].includes(acao)) window.location.assign(abrir.href);
   }
 
   return { reconhecer, mostrar };
