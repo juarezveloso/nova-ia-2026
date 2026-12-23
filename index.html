@@ -1095,7 +1095,7 @@
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.43</div>
+  <div class="badge">v2026.44</div>
 </header>
 
 
@@ -1449,7 +1449,13 @@ async function sendMessage() {
     if (imagem) corpo.image = imagem.base64;
 
     const simples = !imagem && !documentos.length;
-    const referencia = simples && referenciaBebi(texto);
+    const retomadaEUA = /^(?:e )?(?:agora|hoje|e atualmente|quem e agora|e o atual|quem e o atual|ainda e ele)$/.test(normalizarBuscaBebi(texto)) &&
+      /presid[eê]n(?:cia|te) dos Estados Unidos/i.test(history.at(-2)?.content || '');
+    const referencia = simples && referenciaBebi(retomadaEUA ? 'Quem é o presidente dos EUA agora?' : texto);
+    if (referencia?.presidencia) {
+      passo(typingEl, 'Consultando a Casa Branca e o USA.gov…');
+      await verificarPresidencia(referencia);
+    }
     const respostaDireta = simples && (respostaLocalShopping(texto) || referencia);
     if (simples && !respostaDireta) {
       corpo.messages[corpo.messages.length - 1] = { role:'user', content:texto.replace(/\btrumpo\b/gi, 'Trump').replace(/\bdoonsday\b/gi, 'Doomsday') };
@@ -1671,6 +1677,53 @@ function fonteDoAssunto(pergunta, titulo) {
   return !termos.length || termos.some(p => alvo.includes(p));
 }
 
+async function verificarPresidencia(ref) {
+  const oficial = 'https://www.usa.gov/presidents';
+  async function ler(url, signal) {
+    const r = await fetch(url, { cache:'no-store', signal, credentials:'omit' });
+    if (!r.ok) throw new Error('Fonte indisponível');
+    return r.json();
+  }
+  function horario(data) {
+    return new Date(data).toLocaleString('pt-BR', {timeZone:'America/Recife'}) + ' (Recife)';
+  }
+  let atual;
+  try {
+    const d = await ler(WORKER_URL + '/v1/presidencia-eua', AbortSignal.timeout(11500));
+    const idade = Date.now() - Date.parse(d.verificadoEm);
+    const casa = 'https://www.whitehouse.gov/administration/';
+    if (![oficial,casa].includes(d.fonte) || !d.presidente || !Number.isFinite(idade) || Math.abs(idade) > 120000) throw new Error();
+    if (d.fonte === casa) ref.fontes.unshift({titulo:'Casa Branca — governo atual',url:casa});
+    atual = 'Presidente dos Estados Unidos: ' + d.presidente + '.' +
+      (d.vice ? ' Vice-presidente: ' + d.vice + '.' : '') +
+      '\nConsulta oficial (' + (d.fonte === casa ? 'Casa Branca' : 'USA.gov') + ') em ' + horario(d.verificadoEm) + '.';
+  } catch {
+    try {
+      const api = 'https://www.wikidata.org/w/api.php?format=json&origin=*&';
+      const signal = AbortSignal.timeout(8500);
+      const dados = await ler(api + 'action=wbgetclaims&entity=Q30&property=P35', signal);
+      const ativos = dados.claims.P35.filter(item => {
+        const inicio = item.qualifiers?.P580?.[0]?.datavalue?.value?.time;
+        return item.rank !== 'deprecated' && !item.qualifiers?.P582 && inicio &&
+          Date.parse(inicio.replace(/^\+/,'')) <= Date.now();
+      });
+      if (ativos.length !== 1) throw new Error();
+      const id = ativos[0].mainsnak.datavalue.value.id;
+      if (!/^Q\d+$/.test(id)) throw new Error();
+      const pessoa = await ler(api + 'action=wbgetentities&ids=' + id + '&props=labels&languages=pt%7Cen',signal);
+      const labels = pessoa.entities[id].labels;
+      const nome = labels.pt?.value || labels.en?.value;
+      if (!nome || !/^[\p{L} .’'-]{2,95}$/u.test(nome)) throw new Error();
+      atual = 'Não consegui confirmar nos portais oficiais. A Wikidata indica ' + nome +
+        ' na Presidência dos Estados Unidos. Consulta em ' + horario(Date.now()) + '.';
+      ref.fontes.unshift({titulo:'Wikidata — chefia de Estado dos EUA',url:'https://www.wikidata.org/wiki/Q30#P35'});
+    } catch {
+      atual = 'Não consegui verificar agora quem ocupa a Presidência dos EUA. Confira o link do USA.gov abaixo.';
+    }
+  }
+  ref.reply = atual + '\n\nHistórico eleitoral\n' + ref.reply;
+}
+
 function referenciaBebi(pergunta) {
   const q = normalizarBuscaBebi(pergunta);
   if (/\bavengers\b/.test(q) && /\bdoomsday\b/.test(q) &&
@@ -1682,14 +1735,15 @@ function referenciaBebi(pergunta) {
         {titulo:'The Numbers — acompanhamento de Avengers: Doomsday',url:'https://www.the-numbers.com/movie/Avengers-Doomsday-%282026%29'}]
     };
   }
-  const eua = /\b(eua|americano|americana|norte americano|trump|biden|kamala harris)\b/.test(q);
+  const eua = /\b(eua|us|americano|americana|norte americano|estadunidense|trump|biden|kamala harris)\b/.test(q);
   if (!eua || /\b(19\d\d|200\d|201[0-5]|2028|203\d|proxim\w*|candidat\w*|economia|tarifa\w*|guerra|impeachment|politica externa|proposta\w*|discurso|medidas|fez|disse)\b/.test(q)) return null;
   if (/\b(noticias?|manchetes?)\b/.test(q) && !/\beleicao presidencial\b/.test(q)) return null;
   if (/\b(quem e o presidente|quem foi presidente|presidente atual|atual presidente|quem governa)\b/.test(q) && !/\beua\b/.test(q) && !/\b(trump|biden)\b/.test(q)) return null;
-  const cargo = /\b(presidente|presidencia|presidencial|governa|reeleit\w*|eleit[oa]|eleicao|eleicoes|mandatos?|tomou posse|voltou ao poder)\b/.test(q);
-  if (!cargo || !/\b(quem|qual|quando|quantos|voltou|novamente|de novo|reeleit\w*|eleit[oa]|eleicao|eleicoes|mandatos?|atual|hoje|agora|presidente d[oa]s? eua|trump e presidente|biden e presidente)\b/.test(q)) return null;
+  const cargo = /\b(presidente|presidencia|presidencial|governa|lidera|reeleit\w*|eleit[oa]|eleicao|eleicoes|mandatos?|tomou posse|voltou ao poder)\b/.test(q);
+  if (!cargo || !/\b(quem|qual|quando|quantos|voltou|novamente|de novo|reeleit\w*|eleit[oa]|eleicao|eleicoes|mandatos?|atual|hoje|agora|presidente d[oa]s? eua|presidente americano|presidente eua|trump e presidente|biden e presidente)\b/.test(q)) return null;
   return {
-    reply: 'Donald Trump voltou à Presidência dos Estados Unidos em 20 de janeiro de 2025 como 47º presidente. JD Vance assumiu a Vice-Presidência. Na eleição de 2024, Trump venceu Kamala Harris por 312 a 226 votos no Colégio Eleitoral.\n\nTrump já havia sido o 45º presidente de 2017 a 2021. Joe Biden venceu a eleição de 2020 e governou de 2021 a 2025. Por isso os dois mandatos de Trump têm números diferentes. Em 22/12/2026, o portal oficial dos EUA identificava Trump como presidente.',
+    presidencia: true,
+    reply: 'Donald Trump voltou à Presidência dos Estados Unidos em 20 de janeiro de 2025 como 47º presidente. JD Vance assumiu a Vice-Presidência. Na eleição de 2024, Trump venceu Kamala Harris por 312 a 226 votos no Colégio Eleitoral.\n\nTrump já havia sido o 45º presidente de 2017 a 2021. Joe Biden venceu a eleição de 2020 e governou de 2021 a 2025. Por isso os dois mandatos de Trump têm números diferentes.',
     fontes: [{titulo:'USA.gov — presidente e vice-presidente',url:'https://www.usa.gov/presidents'},
       {titulo:'Arquivos Nacionais dos EUA — eleição de 2024',url:'https://www.archives.gov/electoral-college/2024'},
       {titulo:'Casa Branca — 45º e 47º presidente',url:'https://www.whitehouse.gov/administration/donald-j-trump/'},
