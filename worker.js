@@ -343,6 +343,50 @@ export default {
   },
 };
 
+// Distingue uma vista da cidade de um curso d'água ou de uma foto específica.
+function enquadrarRio(pedido) {
+  const q = semAcento(pedido).replace(/[^a-z0-9]+/g, ' ').trim();
+  const cristo = /\b(?:cristo redentor|christ the redeemer|corcovado)\b/.test(q);
+  const cidade = /\b(?:rio de janeiro|cidade do rio|cidade maravilhosa|rj)\b/.test(q) ||
+    /^(?:(?:ger[ae]r?|cri[ae]r?|faca|faz|desenhe|mostre) )?(?:(?:uma? )?(?:imagem|foto|vista|paisagem|panorama|desenho) (?:do|de) )?(?:o )?rio(?: ao (?:amanhecer|entardecer|por do sol)| a noite)?$/.test(q);
+  if (!cidade && !cristo) return false;
+  if (/\b(?:sem|retir\w*|remov\w*|escond\w*|tir[ea]|exclu\w*|apague|nao (?:quero|inclua|mostre|coloque))\b.{0,48}\b(?:cristo|estatua|monumento|corcovado|christ)\b/.test(q)) return false;
+  if (/\b(?:mapa|escudo|logo|logotipo|bandeira|planta baixa|close|rosto|miniatura|detalhe|detalhes)\b/.test(q)) return false;
+  if (cristo || /\bcristo\b/.test(q)) return true;
+  return !/\b(?:apenas|somente|so|retrato|pessoa\w*|casal|selfie|meu|minha|familia|mulher|homem|animal|cachorro|praia|copacabana|ipanema|maracana|pao de acucar|leblon|lapa|carnaval|bairro|rua|estadio|floresta|cachoeira|barco|rio amazonas|curso de agua)\b/.test(q);
+}
+
+function comporVistaRio(pedido, traducao, repetir = false) {
+  const foco = repetir
+    ? 'Close aerial view of the single monumental Christ the Redeemer statue on Corcovado, Rio de Janeiro, Brazil. The statue dominates the foreground.'
+    : 'Christ the Redeemer (Cristo Redentor) on Corcovado, Rio de Janeiro, Brazil, prominent in the foreground.';
+  return (foco + ' Entire Art Deco statue from head to pedestal, both arms stretched horizontally, both hands inside the frame, clear margins. Make it about half the frame height, clearly separated from the distant city. ' + traducao).slice(0, 1000);
+}
+
+// A visão pode falhar ou estar indisponível. Só uma resposta negativa explícita
+// autoriza gastar uma segunda geração. Uma falha na checagem preserva a imagem.
+async function avaliarCristo(env, imagem) {
+  const saida = await env.AI.run(MODELO_VISAO, {
+    image: base64ParaBytes(imagem),
+    prompt: 'Look at the image itself. Is a large, clearly recognizable Christ the Redeemer statue visible with head, body, and both outstretched arms fully in frame? Reply YES if clearly visible, NO if missing, tiny or cropped, UNKNOWN if unsure.',
+    max_tokens: 6,
+  });
+  const resposta = (saida?.response || saida?.description || saida?.text || '').trim();
+  if (/^yes[.!]?$/i.test(resposta)) return 'visivel';
+  if (/^no[.!]?$/i.test(resposta)) return 'rever';
+  return 'indisponivel';
+}
+
+async function comPrazo(tarefa, ms) {
+  let timer;
+  try {
+    return await Promise.race([tarefa(), new Promise(resolve => {
+      timer = setTimeout(() => resolve(null), ms);
+    })]);
+  } catch { return null; }
+  finally { clearTimeout(timer); }
+}
+
 // O gerador entende inglês muito melhor que português: em português o pedido
 // sai literal e pobre. Traduzir custa cerca de 3 neurônios e muda o resultado.
 async function promptDeImagem(env, pedido) {
@@ -352,10 +396,12 @@ async function promptDeImagem(env, pedido) {
         { role: 'system', content: 'Turn the user request (written in Portuguese) into ' +
           'ONE English prompt for an image generator. Reply with the prompt only: no ' +
           'quotes, no preamble, no explanation, no line breaks. Add concrete visual ' +
-          'detail — subject, setting, lighting, style. Maximum 60 words.' },
+          'detail — subject, setting, lighting, style. Start with the main subject. ' +
+          'Keep requested landmarks clearly visible and fully framed. For a generic city view choose an authentic landmark. ' +
+          'Respect explicit exclusions, camera angle, style, colors and any other subject. Maximum 70 words.' },
         { role: 'user', content: pedido },
       ],
-      max_tokens: 120,
+      max_tokens: 160,
     });
     const bruto = (r.resultado.response || '').trim();
     const primeira = bruto.split('\n').filter(function (l) { return l.trim(); })[0] || '';
@@ -443,8 +489,13 @@ async function gerarImagem(env, body) {
     return jsonResponse({ error: { message: 'Diga o que eu devo desenhar.' } }, 400);
   }
 
-  const prompt = await promptDeImagem(env, pedido);
+  const inicio = Date.now();
   const editando = typeof body.origem === 'string' && body.origem.length > 0;
+  const rio = !editando && enquadrarRio(pedido);
+  const traducao = rio && /^(?:(?:ger[ae]r?|cri[ae]r?|faca|faz|mostre|quero) )?(?:(?:uma? )?(?:imagem|vista|foto|paisagem|panorama) (?:do|de) )?(?:o )?(?:rio(?: de janeiro)?|rj|cristo redentor)[.!? ]*$/.test(semAcento(pedido))
+    ? 'Natural travel photography, sunlit pale stone, detailed blue bay and city far below.'
+    : await promptDeImagem(env, pedido);
+  let prompt = rio ? comporVistaRio(pedido, traducao) : traducao;
 
   try {
     if (editando) {
@@ -484,12 +535,28 @@ async function gerarImagem(env, body) {
     // 6 passos em vez dos 4 padrão: melhora visivelmente o traço e ainda
     // deixa a imagem por volta de 60 neurônios.
     const r = await chamarIA(env, MODELO_IMAGEM, { prompt: prompt, steps: 6 }, null);
-    const base64 = r.resultado && r.resultado.image;
+    let base64 = r.resultado && r.resultado.image;
     if (!base64) {
       return jsonResponse({ error: { message: 'O gerador não devolveu imagem.' } }, 502);
     }
+    let verificacao;
+    if (rio) {
+      const restante = () => 43000 - (Date.now() - inicio);
+      const avaliar = async () => restante() < 1000 ? 'indisponivel' :
+        await comPrazo(() => avaliarCristo(env, base64), Math.min(6500, restante())) || 'indisponivel';
+      verificacao = await avaliar();
+      if (verificacao === 'rever' && restante() > 8000) {
+        const novoPrompt = comporVistaRio(pedido, traducao, true);
+        const nova = await comPrazo(() => env.AI.run(MODELO_IMAGEM, { prompt: novoPrompt, steps: 6 }), restante());
+        if (nova?.image) {
+          base64 = nova.image;
+          prompt = novoPrompt;
+          verificacao = await avaliar();
+        }
+      }
+    }
     return jsonResponse({
-      imagem: base64, tipo: 'image/jpeg', prompt: prompt, modelo: MODELO_IMAGEM,
+      imagem: base64, tipo: 'image/jpeg', prompt, modelo: MODELO_IMAGEM, verificacao,
     }, 200);
   } catch (e) {
     const erro = { message: descreverErro(e) };
