@@ -295,3 +295,34 @@ test('notícia sem fonte recente fica sem confirmação e não gera negativa cat
   assert.equal(d.status,'nao_confirmado');
   assert.equal(d.fontes.length,0);
 });
+
+test('SpaceX seleciona voo concluído e ignora missões futuras e matérias mais novas', async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date(agora)});
+  const registro = {name:'Falcon 9 | exemplo',launch_service_provider:{name:'SpaceX'},status:{id:3},net:'2026-12-27T01:30:00Z'};
+  const rede=t.mock.method(globalThis,'fetch',async url=>url.includes('ll.thespacedevs.com')?
+    Response.json({results:[{...registro,name:'Missão futura',net:'2026-12-30T00:00:00Z'},registro]}):
+    new Response(item('SpaceX lança Starship','https://jornal.test/')));
+  const d=await (await chamar({messages:[mensagem('Qual foi o utimo foguete lançado pela space x?')]},semModelo)).json();
+  assert.match(d.reply,/Falcon 9.*26\/12\/2026/);
+  assert.doesNotMatch(d.reply,/Starship|futura/);
+  assert.equal(d.fontes.length,2);
+  assert.equal(rede.mock.callCount(),6);
+});
+
+test('indisponibilidade do catálogo não transforma a última manchete no último lançamento', async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date(agora)});
+  t.mock.method(globalThis,'fetch',async()=>new Response(item('SpaceX lança Starship','https://jornal.test/')));
+  const d=await (await chamar({messages:[mensagem('Último lançamento da SpaceX')]},semModelo)).json();
+  assert.match(d.reply,/Não pude confirmar.*voo mais recente/);
+  assert.doesNotMatch(d.reply,/Starship/);
+});
+
+test('consulta o cadastro de países do IBGE por nome completo e traz o link da ficha', async t=>{
+  t.mock.method(globalThis,'fetch',async url=>url.endsWith('/paises/')?
+    Response.json([{id:{'ISO-3166-1-ALPHA-2':'PT'},nome:{abreviado:'Portugal'},governo:{capital:{nome:'Lisboa'}}}]):new Response(''));
+  const d=await (await chamar({messages:[mensagem('Qual é a capital de Portugal?')]},async(_,opts)=>{
+    assert.match(opts.messages.at(-1).content,/Lisboa/);
+    return {response:'Lisboa'};
+  })).json();
+  assert.equal(d.fontes[0].url,'https://servicodados.ibge.gov.br/api/v1/paises/PT');
+});
