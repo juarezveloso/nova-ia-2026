@@ -31,6 +31,7 @@ function AbrirInstalado([string]$relativo) {
 }
 
 function AbrirDoMenu([string]$nome, [switch]$OutlookNovo) {
+    if (!(Get-Command Get-StartApps -ErrorAction SilentlyContinue)) { return $false }
     $apps = @(Get-StartApps)
     if ($OutlookNovo) {
         $alvos = @($apps | Where-Object { $_.AppID -like 'Microsoft.OutlookForWindows_8wekyb3d8bbwe!*' })
@@ -39,7 +40,13 @@ function AbrirDoMenu([string]$nome, [switch]$OutlookNovo) {
     }
     if ($alvos.Count -ne 1) { return $false }
     $idApp = [string]$alvos[0].AppID
-    if ($idApp -notmatch '^[\w.{}! -]+ -eq 0) {
+    if ($idApp -notmatch '\A[\w.{}! -]+\z') { return $false }
+    Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList ('"shell:AppsFolder\{0}"' -f $idApp)
+    return $true
+}
+
+try {
+    if ($args.Count -eq 0) {
         if ((Test-Path -LiteralPath $chave) -and
             (!(Test-Path -LiteralPath $chaveComando) -or (Get-Item -LiteralPath $chaveComando).GetValue('') -cne $registro)) {
             throw 'O protocolo bebi-pc pertence a outro aplicativo.'
@@ -94,93 +101,21 @@ function AbrirDoMenu([string]$nome, [switch]$OutlookNovo) {
     $sistema = [Environment]::SystemDirectory
     switch ($acao) {
         'outlook' {
-            if (AbrirInstalado 'Microsoft Office\root\Office16\OUTLOOK.EXE') { return }
-            if (AbrirDoMenu 'Outlook' -OutlookNovo) { return }
-            if (AbrirDoMenu 'Outlook') { return }
-            Start-Process 'https://outlook.office.com/mail/'
-        }
-        'navegador' { Start-Process 'https://www.microsoft.com/' }
-        'chrome' {
-            if (!(AbrirInstalado 'Google\Chrome\Application\chrome.exe')) { Informar 'Google Chrome nao encontrado.' 'Warning' }
-        }
-        'edge' {
-            if (!(AbrirInstalado 'Microsoft\Edge\Application\msedge.exe')) { Informar 'Microsoft Edge nao encontrado.' 'Warning' }
-        }
-        'firefox' {
-            if (!(AbrirInstalado 'Mozilla Firefox\firefox.exe')) { Informar 'Mozilla Firefox nao encontrado.' 'Warning' }
-        }
-        'calculadora' { Start-Process (Join-Path $sistema 'calc.exe') }
-        'bloco' { Start-Process (Join-Path $sistema 'notepad.exe') }
-        'downloads' { Start-Process (Join-Path $env:windir 'explorer.exe') -ArgumentList 'shell:Downloads' }
-        'desligar' { Start-Process (Join-Path $sistema 'shutdown.exe') -ArgumentList '/s', '/t', '0' }
-        'reiniciar' { Start-Process (Join-Path $sistema 'shutdown.exe') -ArgumentList '/r', '/t', '0' }
-        'bloquear' {
-            Add-Type -Namespace Bebi -Name Sessao -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
-public static extern bool LockWorkStation();
-'@
-            if (!([Bebi.Sessao]::LockWorkStation())) {
-                throw 'O Windows recusou o bloqueio. Execute o assistente na sessao interativa do usuario. Voce tambem pode usar Windows + L.'
+            foreach ($caminhoOffice in @('Microsoft Office\root\Office16\OUTLOOK.EXE', 'Microsoft Office\Office16\OUTLOOK.EXE')) {
+                try {
+                    if (AbrirInstalado $caminhoOffice) { return }
+                } catch {
+                    Write-Warning $_.Exception.Message
+                }
             }
-        }
-    }
-} catch {
-    Informar ('Nao foi possivel concluir: ' + $_.Exception.Message) 'Error'
-}
-) { return $false }
-    Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList ('"shell:AppsFolder\{0}"' -f $idApp)
-    return $true
-}
-
-try {
-    if ($args.Count -eq 0) {
-        if ((Test-Path -LiteralPath $chave) -and
-            (!(Test-Path -LiteralPath $chaveComando) -or (Get-Item -LiteralPath $chaveComando).GetValue('') -cne $registro)) {
-            throw 'O protocolo bebi-pc pertence a outro aplicativo.'
-        }
-        if (!(Confirmar 'Instalar ou atualizar o assistente local da Bebi para sua conta?')) { return }
-        New-Item -ItemType Directory -Path $pasta -Force | Out-Null
-        if ($PSCommandPath -ne $instalado) { Copy-Item -LiteralPath $PSCommandPath -Destination $instalado -Force }
-        New-Item -Path $chaveComando -Force | Out-Null
-        Set-Item -LiteralPath $chave -Value 'URL:Bebi PC'
-        New-ItemProperty -LiteralPath $chave -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
-        Set-Item -LiteralPath $chaveComando -Value $registro
-        Informar 'Assistente instalado. Volte ao chat e tente: abrir Outlook.'
-        return
-    }
-
-    if ($args.Count -ne 1) { return }
-    if ($args[0] -ceq '-Remover') {
-        if ((Test-Path -LiteralPath $chaveComando) -and (Get-Item -LiteralPath $chaveComando).GetValue('') -ceq $registro -and
-            (Confirmar 'Desativar o protocolo da Bebi para sua conta?')) {
-            Remove-Item -LiteralPath $chave -Recurse
-            if (Test-Path -LiteralPath $instalado) { Remove-Item -LiteralPath $instalado }
-            Informar 'Assistente local removido.'
-        }
-        return
-    }
-    $pedido = [string]$args[0]
-    if ($pedido.Length -gt 80 -or $pedido -cnotmatch '\Abebi-pc://executar/(outlook|navegador|chrome|edge|firefox|calculadora|bloco|downloads|desligar|reiniciar|bloquear)/?\z') { return }
-    $acao = $Matches[1]
-    $rotulos = @{
-        outlook = 'Abrir o Outlook? Se o aplicativo nao estiver instalado, abrir o Outlook na web.'
-        navegador = 'Abrir o navegador padrao?'
-        chrome = 'Abrir o Google Chrome?'
-        edge = 'Abrir o Microsoft Edge?'
-        firefox = 'Abrir o Mozilla Firefox?'
-        calculadora = 'Abrir a Calculadora?'
-        bloco = 'Abrir o Bloco de Notas?'
-        downloads = 'Abrir a pasta Downloads?'
-        desligar = 'Desligar o computador agora? Salve seus arquivos antes de confirmar.'
-        reiniciar = 'Reiniciar o computador agora? Salve seus arquivos antes de confirmar.'
-        bloquear = 'Bloquear sua sessao do Windows agora?'
-    }
-    if (!(Confirmar $rotulos[$acao])) { return }
-
-    $sistema = [Environment]::SystemDirectory
-    switch ($acao) {
-        'outlook' {
-            if (!(AbrirInstalado 'Microsoft Office\root\Office16\OUTLOOK.EXE')) { Start-Process 'https://outlook.office.com/mail/' }
+            foreach ($novo in @($true, $false)) {
+                try {
+                    if (AbrirDoMenu -nome 'Outlook' -OutlookNovo:$novo) { return }
+                } catch {
+                    Write-Warning $_.Exception.Message
+                }
+            }
+            Start-Process 'https://outlook.office.com/mail/'
         }
         'navegador' { Start-Process 'https://www.microsoft.com/' }
         'chrome' {
