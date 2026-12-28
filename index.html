@@ -1096,7 +1096,7 @@
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.54</div>
+  <div class="badge">v2026.55</div>
 </header>
 
 
@@ -1464,7 +1464,7 @@ async function sendMessage() {
   const typingEl = appendTyping();
   passo(typingEl, imagem ? '👁️ olhando a imagem…'
     : documentos.length ? '📄 lendo o documento…'
-    : PARECE_TEMPO_REAL.test(texto) ? '🌐 consultando dados atuais…'
+    : PARECE_TEMPO_REAL.test(texto) ? '🌐 pesquisando nas fontes disponíveis…'
     : '💭 pensando…');
 
   try {
@@ -1479,7 +1479,7 @@ async function sendMessage() {
       passo(typingEl, 'Consultando a Casa Branca e o USA.gov…');
       await verificarPresidencia(referencia);
     }
-    const respostaDireta = simples && (respostaLocalShopping(texto) || referencia);
+    const respostaDireta = referencia;
     if (simples && !respostaDireta) {
       corpo.messages[corpo.messages.length - 1] = { role:'user', content:texto.replace(/\btrumpo\b/gi, 'Trump').replace(/\bdoonsday\b/gi, 'Doomsday') };
     }
@@ -1674,11 +1674,8 @@ function passo(linha, texto) {
 
 // Espelha o gatilho de busca do Worker. Se um dia os dois divergirem, o pior
 // que acontece é o aviso ficar genérico — a busca em si não depende disto.
-const PARECE_TEMPO_REAL = /ptax|d[óo]lar|dolar|euro|c[âa]mbio|cota[çc][ãa]o|moeda|bitcoin|cripto|selic|ipca|incc|infla[çc][ãa]o|juros|ibovespa|b[óo]lsa|not[íi]cia|[úu]ltimas|hoje|agora|atual|recente|pre[çc]o|quanto (est[áa]|custa)|o que (aconteceu|houve)|hora|que horas|data (?:de )?hoje|dia de hoje|nasa|miss(?:[ãa]o|[õo]es)|lan[çc]amento|\b20?26\b|https?:\/\//i;
+const PARECE_TEMPO_REAL = /\b(?:invad\w+|atac\w+|ataques?|bombarde\w+|pesquise|busque|manchetes?)\b|ptax|d[óo]lar|dolar|euro|c[âa]mbio|cota[çc][ãa]o|moeda|bitcoin|cripto|selic|ipca|incc|infla[çc][ãa]o|juros|ibovespa|b[óo]lsa|not[íi]cia|[úu]ltimas|hoje|agora|atual|recente|pre[çc]o|quanto (est[áa]|custa)|o que (aconteceu|houve)|hora|que horas|data (?:de )?hoje|dia de hoje|nasa|miss(?:[ãa]o|[õo]es)|lan[çc]amento|\b20?26\b|https?:\/\//i;
 
-// Resposta direta para Shopping Recife: o Worker remoto pode ficar defasado
-// enquanto uma nova versão não é implantada. Use os horários oficiais e links
-// do próprio shopping/cinema para não devolver uma resposta genérica.
 function normalizarBuscaBebi(valor) {
   return String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/\btrumpo\b/g, 'trump').replace(/\bdoonsday\b/g, 'doomsday')
@@ -1749,15 +1746,7 @@ async function verificarPresidencia(ref) {
 
 function referenciaBebi(pergunta) {
   const q = normalizarBuscaBebi(pergunta);
-  if (/\bavengers\b/.test(q) && /\bdoomsday\b/.test(q) &&
-      /\b(fatur\w*|bilheteria|arrecad\w*|rendeu|vendeu|receita|vendas)\b/.test(q) &&
-      !/\b(brasil|china|somente|compar\w*|orcamento|lucro)\b/.test(q)) {
-    return {
-      reply: 'Vingadores: Doomsday arrecadou US$ 977,2 milhões no mundo no fim de semana de estreia, segundo a Disney em 20/12/2026. Esse valor cobre a abertura. Não tenho um acumulado mundial mais recente confirmado.',
-      fontes: [{titulo:'Disney — bilheteria mundial de abertura', url:'https://thewaltdisneycompany.com/news/avengers-doomsday-record-box-office-opening/'},
-        {titulo:'The Numbers — acompanhamento de Avengers: Doomsday',url:'https://www.the-numbers.com/movie/Avengers-Doomsday-%282026%29'}]
-    };
-  }
+  if (/\b(?:ataques?|atac\w+|invad\w+|invasao|bombarde\w+|cuba|havana)\b/.test(q)) return null;
   const nomeTrump = /^(?:(?:quem (?:e|foi)|(?:me )?fal[ea] (?:sobre|de)|(?:me )?conte sobre|biografia d[eo]|resumo sobre|historia d[eo]|sobre) )?(?:o )?(?:donald(?: j(?:ohn)?)? )?trump(?: por favor)?$/;
   const biografiaTrump = nomeTrump.test(q) ||
     /^donald trump e uma figura publica\b.*\b45 presidente dos eua\b/.test(q);
@@ -1799,41 +1788,19 @@ async function acrescentarManchetesBebi(ref, texto) {
   const controle = new AbortController();
   const prazo = setTimeout(() => controle.abort(), 8000);
   try {
-    const assunto = normalizarBuscaBebi(texto).includes('doomsday') ? 'Avengers Doomsday bilheteria' : 'eleição presidencial EUA Trump Harris 2024';
+    const assunto = 'eleição presidencial EUA Trump Harris 2024';
     const res = await fetch(WORKER_URL, {method:'POST', signal:controle.signal, headers:{'Content-Type':'application/json'},
       body:JSON.stringify({messages:[{role:'user', content:'Notícias sobre ' + assunto}],modelo:'rapido',fluxo:false})});
     if (!res.ok) throw new Error();
     const dados = await res.json();
     const relevantes = (dados.fontes || []).filter(f => f && /^https?:\/\//i.test(f.url) &&
-      fonteDoAssunto(assunto, f.titulo) && (assunto.includes('Doomsday') || /\b(2024|harris)\b/i.test(f.titulo))).slice(0,2);
+      fonteDoAssunto(assunto, f.titulo) && /\b(2024|harris)\b/i.test(f.titulo)).slice(0,2);
     if (!relevantes.length) throw new Error();
     ref.reply += '\n\nManchetes relacionadas\n' + relevantes.map(f => '• ' + f.titulo).join('\n');
     ref.fontes.splice(2,0,...relevantes);
   } catch {
     ref.reply += '\n\nNão consegui verificar novas manchetes. As referências acima são datadas.';
   } finally { clearTimeout(prazo); }
-}
-
-function respostaLocalShopping(texto) {
-  const q = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (!/\bshopping recife\b/.test(q) ||
-      !/\b(horarios?|funcionamento|ingresso|ingressos|cinema|filme|sessao|evento)\b/.test(q)) return null;
-
-
-  const fontes = [
-    { titulo: 'Shopping Recife — horários e informações oficiais', url: 'https://www.shoppingrecife.com.br/sobre/' }
-  ];
-  let reply = 'Shopping Recife — horários habituais registrados em 17/12/2026.\n\n' +
-    'O horário normal informado é: de segunda a sábado, das 9h às 22h; aos domingos, das 12h às 21h. Em feriados, o shopping orienta consultar a programação, pois o horário pode mudar.';
-
-  if (/\b(ingresso|ingressos|cinema|filme|sessao)\b/.test(q)) {
-    reply += '\n\nO shopping não cobra ingresso para entrar. Se você quis dizer o cinema UCI Kinoplex, os preços e as sessões variam conforme o filme, o dia e o horário; confira e compre no site oficial da UCI.';
-    fontes.push({ titulo: 'UCI Kinoplex Shopping Recife — sessões e ingressos', url: 'https://ucicinemas.com.br/Cinemas/UCI-Kinoplex-Shopping-Recife' });
-  }
-  if (/\b(evento|ingresso|ingressos)\b/.test(q)) {
-    reply += '\n\nPara ingresso de um evento específico, diga o nome da atração para eu procurar a página de venda correta.';
-  }
-  return { reply: reply, fontes: fontes };
 }
 
 // ── Anexos: leitura de documentos de vários formatos ──────────────────────
