@@ -19,11 +19,17 @@ const comandosPC = (() => {
       .replace(/[, ]+por favor[?]?$/, '')
       .replace(/[?]$/, '');
     if (/^(?:(?:agora )?faca (?:com |cpom )?q(?:ue)? (?:ela|a bebi) )?(?:abra|abre|abrir|inicie) (?:a )?calculadora(?: do windows)?(?: agora)?$/.test(pedidoOutlook) || pedidoOutlook === 'calculadora') return 'calculadora';
-    const naWeb = / (?:na web|no navegador|online)$/.test(pedidoOutlook);
-    const destinoOutlook = pedidoOutlook.replace(/ (?:na web|no navegador|online)$/, '').match(
-      /^(?:(?:pode|poderia|voce pode|voce poderia|consegue|voce consegue) abrir|(?:abra|abrir|abre)(?: no pc)?|(?:quero|gostaria de|preciso) abrir) (.+?)(?: para mim| pra mim)?(?: no (?:meu )?(?:pc|windows|computador))?$/
-    )?.[1];
-    if (destinoOutlook && /^(?:(?:o|meu) )?(?:(?:aplicativo|app|programa|e[ -]?mail|caixa de entrada)(?: (?:do|de))? )?(?:microsoft )?(?:outlo{2,3}k|out look|autluque|emailoutlo{2,3}k)(?: e[ -]?mail)?$/.test(destinoOutlook)) {
+    const naWeb = / (?:na web|no navegador|online|web)$/.test(pedidoOutlook);
+    const pedidoEmail = pedidoOutlook
+      .replace(/ (?:na web|no navegador|online|web)$/, '')
+      .replace(/ (?:agora|para mim|pra mim)$/, '')
+      .replace(/ no (?:meu )?(?:pc|windows|computador)$/, '')
+      .replace(/ (?:para mim|pra mim)$/, '');
+    const destinoOutlook = pedidoEmail
+      .replace(/^(?:(?:(?:voce )?(?:pode|poderia|consegue)|quero|gostaria de|preciso) abrir|(?:abra|abrir|abre|inicie|iniciar)(?: no pc)?) /, '')
+      .replace(/^(?:[oa] )?(?:(?:meu|minha) )?/, '')
+      .replace(/^(?:aplicativo|app|programa|e[ -]?mail|caixa de entrada) (?:(?:do|de) )?/, '');
+    if (/^(?:microsoft )?(?:outlo{1,3}k|out look|autluque|emailoutlo{2,3}k)(?: e[ -]?mail)?$/.test(destinoOutlook)) {
       return naWeb ? 'outlook-web' : 'outlook';
     }
 
@@ -62,8 +68,13 @@ const comandosPC = (() => {
       return;
     }
     if (abrirOutlookWeb) {
-      appendMessage('ai', 'Solicitei a abertura do Outlook na web.');
-      window.open(OUTLOOK_WEB, '_blank', 'noopener,noreferrer');
+      appendMessage('ai', 'Abrindo o Outlook nesta aba. Para voltar à Bebi, use Voltar no navegador.');
+      window.location.assign(OUTLOOK_WEB);
+      return;
+    }
+    if (outlook) {
+      appendMessage('ai', 'Confirme a abertura do Outlook na janela Bebi PC. Se ela não aparecer, digite “abrir Outlook na web” para acessar pelo navegador.');
+      window.location.assign('bebi-pc://executar/outlook');
       return;
     }
     const calculadora = acao === 'calculadora';
