@@ -206,3 +206,92 @@ test('uma retomada ambígua não dispara pesquisa automática', async (t) => {
   assert.equal(r.status, 200);
   assert.equal(rede.mock.callCount(), 0);
 });
+
+const agora = '2026-12-28T16:00:00Z';
+function item(titulo, url, data = agora, resumo = '') {
+  return '<item><title>' + titulo + '</title><link>' + url + '</link><pubDate>' +
+    data + '</pubDate><description>' + resumo + '</description></item>';
+}
+const semModelo = () => assert.fail('não deve chamar o modelo');
+
+test('Cuba sem a palavra hoje dispara consultas simultâneas e separa ataque de invasão', async t => {
+  t.mock.timers.enable({apis:['Date'], now:new Date(agora)});
+  const pendentes = [];
+  t.mock.method(globalThis, 'fetch', url => new Promise(resolve => {
+    pendentes.push({url,resolve});
+    if (pendentes.length === 5) {
+      pendentes[0].resolve(new Response('',{status:503}));
+      for (const p of pendentes.slice(1)) {
+        p.resolve(new Response(
+          item('EUA atacam Cuba', 'https://g1.globo.com/a') +
+          item('Trump ataca Cuba', 'https://g1.globo.com/b') +
+          item('Trump e Cuba negociam', 'https://c.test/') +
+          item('EUA atacam outro país', 'https://d.test/') +
+          item('Ataque dos EUA em Havana', 'https://e.test/', '2026-12-28T02:55:00Z') +
+          item('Cuba e EUA após ataque', 'https://f.test/', '2026-12-28T22:00:00Z') +
+          item('Ataque americano a Cuba', 'https://g.test/', 'inválida')));
+      }
+    }
+  }));
+  const d=await (await chamar({messages:[mensagem('Os EUA invadiram Cuba?')]}, semModelo)).json();
+  assert.equal(new Set(pendentes.map(p=>new URL(p.url).hostname)).size,5);
+  assert.match(d.reply,/ataques aéreos em Havana/);
+  assert.match(d.reply,/não confirmam uma invasão terrestre/);
+  assert.equal(d.fontes.length,3);
+  assert.equal(d.fontes[2].url,'https://g1.globo.com/a');
+});
+
+test('retomada de Cuba em fluxo mantém a data e não apresenta notícia de ontem como nova', async t => {
+  t.mock.timers.enable({apis:['Date'], now:new Date('2026-12-29T04:10:00Z')});
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('indisponível'); });
+  const r=await chamar({fluxo:true,messages:[mensagem('Trump invadiu Cuba?'),{role:'assistant',content:'Em 1961...'},mensagem('me respondeu isso mas hj ele fez')]},semModelo);
+  const eventos=(await r.text()).trim().split('\n').map(JSON.parse);
+  assert.equal(eventos[0].fontes.length,2);
+  assert.match(eventos[1].t,/28\/12\/2026.*não comprova um novo ataque hoje \(29\/12\/2026\)/);
+  assert.equal(eventos[2].tipo,'fim');
+});
+
+test('consulta histórica de 1961 não dispara cobertura de hoje', async t=>{
+  const rede=t.mock.method(globalThis,'fetch',semModelo);
+  const d=await (await chamar({messages:[mensagem('Os EUA invadiram Cuba em 1961?')]},async()=>({response:'Baía dos Porcos'}))).json();
+  assert.equal(rede.mock.callCount(),0);
+  assert.match(d.reply,/Baía dos Porcos/);
+});
+
+test('busca pública combina fontes distintas e envia ao modelo os trechos relevantes',async t=>{
+  const hosts=new Set();
+  t.mock.method(globalThis,'fetch',async url=>{
+    const host=new URL(url).hostname;
+    hosts.add(host);
+    if(host==='pt.wikipedia.org') return Response.json({query:{pages:{1:{title:'Canadá',extract:'A capital é Ottawa.'}}}});
+    return new Response(url.includes('/search?format=rss')?
+      item('Canadá', 'https://exemplo.test/',agora,'Ottawa é a capital do Canadá.')+
+      item('Capital financeiro', 'https://fora.test/'):'');
+  });
+  const r=await chamar({messages:[mensagem('Qual é a capital do Canadá?')]},async(_,opts)=>{
+    const contexto=opts.messages.at(-1).content;
+    assert.match(contexto,/exemplo.test/);
+    assert.match(contexto,/pt.wikipedia.org/);
+    assert.doesNotMatch(contexto,/financeiro/);
+    return {response:'Ottawa'};
+  });
+  assert.ok(hosts.size>=5);
+  assert.equal((await r.json()).fontes.length,2);
+});
+
+test('mantém dados pessoais e documentos fora dos buscadores',async t=>{
+  const rede=t.mock.method(globalThis,'fetch',semModelo);
+  for(const q of ['Qual é minha agenda de hoje?', 'Qual é a senha de teste@exemplo.com?', '=== DOCUMENTO: dados ===\nnotícias de hoje']){
+    await chamar({messages:[mensagem(q)]},async()=>({response:'BUSCAR: exemplo'}));
+  }
+  assert.equal(rede.mock.callCount(),0);
+});
+
+test('notícia sem fonte recente fica sem confirmação e não gera negativa categórica',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date(agora)});
+  t.mock.method(globalThis,'fetch',async()=>new Response(item('Ataque da Rússia à Ucrânia','https://a.test','2026-12-15T10:00:00Z')));
+  const r=await chamar({messages:[mensagem('Rússia atacou a Ucrânia?')]},semModelo);
+  const d=await r.json();
+  assert.equal(d.status,'nao_confirmado');
+  assert.equal(d.fontes.length,0);
+});
