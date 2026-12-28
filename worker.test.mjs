@@ -326,3 +326,52 @@ test('consulta o cadastro de países do IBGE por nome completo e traz o link da 
   })).json();
   assert.equal(d.fontes[0].url,'https://servicodados.ibge.gov.br/api/v1/paises/PT');
 });
+
+test('vistas do Rio destacam o Cristo inteiro e preservam o estilo solicitado', async () => {
+  for (const pedido of ['gera uma imagem do Rio de Janeiro', 'faz uma imagem do rio', 'Cristo Redentor', 'Rio de Janeiro em aquarela']) {
+    const resposta = await chamar({desenhar:pedido},async (modelo,entrada)=>{
+      if (modelo.includes('vision')) return {description:'YES'};
+      if (!modelo.includes('flux')) return {response:'Watercolor, blue sky.'};
+      assert.match(entrada.prompt,/^Christ the Redeemer/);
+      assert.match(entrada.prompt,/both hands inside the frame/);
+      if (pedido.includes('aquarela')) assert.match(entrada.prompt,/Watercolor/);
+      return {image:btoa('vista')};
+    });
+    assert.equal((await resposta.json()).verificacao,'visivel');
+  }
+});
+
+test('respeita exclusões, rios, outros temas e enquadramentos específicos', async () => {
+  for (const pedido of ['um rio na floresta','Rio de Janeiro sem o Cristo','apenas a praia de Copacabana no Rio de Janeiro','mapa do Rio de Janeiro', 'Rio Grande do Sul','um retrato no Rio de Janeiro', 'foto de Cuba']) {
+    const d=await (await chamar({desenhar:pedido}, async modelo => modelo.includes('flux') ?
+      {image:btoa('foto')} : {response:'Requested composition'})).json();
+    assert.equal(d.prompt,'Requested composition');
+    assert.equal(d.verificacao,undefined);
+  }
+});
+
+test('verifica de novo e limita a uma segunda geração se o Cristo ficar cortado',async()=>{
+  let imagens=0;
+  const d=await (await chamar({desenhar:'Rio de Janeiro'},async modelo=> {
+    if(modelo.includes('flux')) return {image:btoa('foto'+(++imagens))};
+    return {response:'NO'};
+  })).json();
+  assert.equal(imagens,2);
+  assert.equal(d.imagem,btoa('foto2'));
+  assert.equal(d.verificacao,'rever');
+  assert.match(d.prompt,/Close aerial/);
+});
+
+test('preserva a primeira imagem se faltar visão ou a segunda geração falhar',async()=>{
+  for(const falha of ['visao','imagem']){
+    let imagens=0;
+    const d=await (await chamar({desenhar:'Rio de Janeiro'}, async modelo=>{
+      if(modelo.includes('flux') && ++imagens===1) return {image:btoa('vista')};
+      if(modelo.includes('vision') && falha==='imagem') return {response:'NO'};
+      throw new Error('indisponível');
+    })).json();
+    assert.equal(d.imagem,btoa('vista'));
+    assert.equal(d.verificacao,falha==='visao'?'indisponivel':'rever');
+    assert.equal(imagens,falha==='visao'?1:2);
+  }
+});
