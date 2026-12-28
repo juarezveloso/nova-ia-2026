@@ -1089,13 +1089,14 @@
     <button data-modelo="rapido" onclick="escolherVelocidade('rapido')" title="Respostas em poucos segundos, mais simples">⚡ rápido</button>
     <button data-modelo="completo" onclick="escolherVelocidade('completo')" title="Respostas melhores, porém mais lentas">🎯 completo</button>
   </div>
+  <button type="button" class="sug-btn" id="acesso-pc" aria-pressed="false" title="Habilitar ou desabilitar comandos do Windows nesta aba">Habilitar acesso ao PC</button>
   <button id="memoria-btn" onclick="alternarPainelMemoria()" title="O que a Bebi aprendeu sobre você">
     🧠<span class="contador" id="memoria-contador">0</span>
   </button>
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.50</div>
+  <div class="badge">v2026.51</div>
 </header>
 
 
@@ -1323,6 +1324,22 @@ function suggest(text) {
   sendMessage();
 }
 
+const botaoAcessoPC = document.getElementById('acesso-pc');
+let acessoPC = false;
+botaoAcessoPC.onclick = function () {
+  acessoPC = !acessoPC;
+  botaoAcessoPC.setAttribute('aria-pressed', String(acessoPC));
+  botaoAcessoPC.textContent = acessoPC ? 'Desativar acesso ao PC' : 'Habilitar acesso ao PC';
+};
+
+function enviarComandoFalado() {
+  const campo = document.getElementById('user-input');
+  if (!acessoPC || anexos.length || document.getElementById('send-btn').disabled ||
+      !comandosPC.reconhecer(campo.value.trim())) return;
+  if (ouvindo) pararVoz();
+  void sendMessage();
+}
+
 async function sendMessage() {
   const btn = document.getElementById('send-btn');
   if (btn.disabled) return;
@@ -1351,7 +1368,11 @@ async function sendMessage() {
     document.getElementById('suggestions').style.display = 'none';
     input.value = '';
     autoResize(input);
-    comandosPC.mostrar(texto, acaoPC);
+    if (acessoPC) comandosPC.mostrar(texto, acaoPC);
+    else {
+      appendMessage('user', texto);
+      appendMessage('ai', 'Para usar comandos do Windows, selecione Habilitar acesso ao PC e repita o pedido.');
+    }
     input.focus();
     return;
   }
@@ -2302,6 +2323,7 @@ function iniciarReconhecimentoNativo() {
     textoSessao = texto;
     registrarVoz('RESULTADO', '(' + e.results.length + ' trechos) "' + textoSessao + '"');
     atualizarCampoDeTexto();
+    if (!textoBase && Array.from(e.results).every(resultado => resultado.isFinal)) enviarComandoFalado();
   };
 
   reconhecedor.onerror = function (e) {
@@ -2431,10 +2453,15 @@ async function transcreverGravacao(audio) {
       return;
     }
     const input = document.getElementById('user-input');
+    const campoEstavaVazio = !input.value.trim();
     input.value = juntarSemRepetir(input.value, d.texto);
     autoResize(input);
     input.focus();
     mostrarStatusVoz('');
+    if (campoEstavaVazio) {
+      transcrevendo = false;
+      enviarComandoFalado();
+    }
   } catch (e) {
     mostrarStatusVoz('A transcrição falhou. Verifique a conexão e tente novamente.');
   } finally {
