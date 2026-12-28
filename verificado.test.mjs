@@ -131,11 +131,11 @@ const postWeb = (body, origem = 'https://juarezveloso.github.io') =>
     body: JSON.stringify(body),
   }), {});
 
-test('expõe os quatro agentes e permite o painel só na origem configurada', async t => {
+test('expõe os cinco agentes e permite o painel só na origem configurada', async t => {
   dezembro(t);
   const r = await worker.fetch(new Request(base + '/v1/agentes'), {});
   const { agentes } = await r.json();
-  assert.deepEqual(agentes.map(a => a.id), ['nasa','cambio','ibge','feriados']);
+  assert.deepEqual(agentes.map(a => a.id), ['nasa','cambio','ibge','feriados','shopping-recife']);
   assert.equal(r.headers.get('Access-Control-Allow-Origin'), 'https://juarezveloso.github.io');
   const preflight = await worker.fetch(new Request(base+'/v1/agentes',{method:'OPTIONS'}), {});
   assert.equal(preflight.status, 204);
