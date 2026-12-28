@@ -1096,7 +1096,7 @@
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.55</div>
+  <div class="badge">v2026.56</div>
 </header>
 
 
@@ -3236,7 +3236,10 @@ function desligarModoDesenho() {
 
 // Devolve 'gerar', 'transformar' ou null (conversa normal).
 function querImagem(texto, temImagem) {
-  if (!modoDesenho && !PEDE_DESENHO.test(texto || '')) return null;
+  const comando = normalizarBuscaBebi(texto);
+  const fazImagem = /^(?:bebi )?(?:por favor )?(?:me )?(?:faz|fazer) (?:pra mim )?(?:uma? )?(?:imagem|foto|ilustracao|desenho|paisagem|retrato|arte|cartaz|logo|banner)\b/.test(comando);
+  const pedidoDireto = /^(?:uma? )?(?:imagem|foto|ilustracao|desenho|paisagem) (?:do|da|de) (?:rio(?: de janeiro)?|cristo redentor|corcovado|rj)(?: por favor)?$/.test(comando);
+  if (!modoDesenho && !fazImagem && !pedidoDireto && !PEDE_DESENHO.test(texto || '')) return null;
   return temImagem ? 'transformar' : 'gerar';
 }
 
@@ -3306,6 +3309,11 @@ function mostrarImagem(dataUrl, dados, pedido) {
   intro.textContent = (dados && dados.recriada)
     ? 'Redesenhei a imagem com a mudança que você pediu:'
     : 'Prontinho:';
+  if (dados?.verificacao === 'rever') {
+    intro.textContent = 'O Cristo pode ter ficado pequeno ou fora do enquadramento. Você pode pedir outra versão.';
+  } else if (dados?.verificacao === 'indisponivel') {
+    intro.textContent = 'Gerei a imagem, mas não consegui conferir o enquadramento do Cristo.';
+  }
   bolha.appendChild(intro);
 
   const caixa = document.createElement('div');
