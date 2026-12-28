@@ -30,7 +30,11 @@ const comandosPC = (() => {
     const app = pedidoOutlook.match(
       /^(?:(?:(?:voce )?(?:pode|poderia|consegue)|quero|gostaria de|preciso) abrir|abrir|abra|abre)(?: no pc)? (?:(?:o|a) )?(.+?)(?: para mim| pra mim)?(?: no (?:meu )?(?:pc|windows|computador))?$/
     )?.[1];
-    if (app) return Object.keys(aplicativos).find((id) => aplicativos[id].includes(app.replace(/-/g, ' '))) || null;
+    if (app) {
+      const conhecido = Object.keys(aplicativos).find(id => aplicativos[id].includes(app.replace(/-/g, ' ')));
+      if (conhecido) return conhecido;
+      if (/^[a-z0-9][a-z0-9 -]{0,59}$/.test(app)) return 'aplicativo/' + encodeURIComponent(app);
+    }
 
     if (/^(?:ligar|ligue) (?:o |meu )?(?:pc|windows|computador)$/.test(comando)) return 'ligar';
 
@@ -65,7 +69,7 @@ const comandosPC = (() => {
     const calculadora = acao === 'calculadora';
     const mensagem = calculadora
       ? 'Solicitei a abertura da Calculadora. Se o navegador pedir, confirme a abertura.'
-      : 'Confirme a ação na janela Bebi PC do Windows.';
+      : 'Autorize a abertura do Bebi PC e confirme na janela do Windows. Se nenhuma janela aparecer, verifique se o assistente local atualizado está instalado neste PC.';
     appendMessage('ai', mensagem);
     window.location.assign(calculadora ? 'calculator:' : 'bebi-pc://executar/' + acao);
   }
