@@ -54,7 +54,7 @@ const comandosPC = (() => {
     return null;
   }
 
-  function mostrar(texto, acao) {
+  function mostrar(texto, acao, acessoPC = false) {
     appendMessage('user', texto);
     if (acao === 'ligar') {
       appendMessage('ai', 'Para ligar um PC que já está desligado, use o botão físico ou configure Wake-on-LAN em outro dispositivo.');
@@ -62,19 +62,23 @@ const comandosPC = (() => {
     }
     const outlook = acao === 'outlook' || acao === 'outlook-web';
     const windows = /^win/i.test(navigator.userAgentData?.platform || navigator.platform);
-    const abrirOutlookWeb = outlook && (acao === 'outlook-web' || !windows);
+    const abrirOutlookWeb = outlook && (acao === 'outlook-web' || !windows || !acessoPC);
     if (!windows && !abrirOutlookWeb) {
       appendMessage('ai', 'Para executar esse comando, abra a Bebi no próprio PC com Windows e instale o assistente local.');
       return;
     }
     if (abrirOutlookWeb) {
-      appendMessage('ai', 'Abrindo o Outlook nesta aba. Para voltar à Bebi, use Voltar no navegador.');
+      appendMessage('ai', 'Abrindo o Outlook no navegador. Se a página não carregar, acesse ' + OUTLOOK_WEB);
       window.location.assign(OUTLOOK_WEB);
       return;
     }
     if (outlook) {
-      appendMessage('ai', 'Confirme a abertura do Outlook na janela Bebi PC. Se ela não aparecer, digite “abrir Outlook na web” para acessar pelo navegador.');
-      window.location.assign('bebi-pc://executar/outlook');
+      appendMessage('ai', 'Confirme a abertura na janela Bebi PC. Se ela não aparecer, acesse o Outlook pelo navegador em ' + OUTLOOK_WEB);
+      try {
+        window.location.assign('bebi-pc://executar/outlook');
+      } catch {
+        appendMessage('ai', 'O navegador bloqueou a chamada ao Windows. Para acessar o e-mail, diga ou digite “abrir Outlook na web”.');
+      }
       return;
     }
     const calculadora = acao === 'calculadora';
