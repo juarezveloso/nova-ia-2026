@@ -45,6 +45,46 @@ function AbrirDoMenu([string]$nome, [switch]$OutlookNovo) {
     return $true
 }
 
+function IniciarOutlook {
+    # O registro do Office tambem cobre instalacoes em pastas personalizadas.
+    foreach ($raiz in @('HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node')) {
+        $chaveOffice = "$raiz\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE"
+        if (!(Test-Path -LiteralPath $chaveOffice)) { continue }
+        try {
+            $exe = ([string](Get-Item -LiteralPath $chaveOffice).GetValue('')).Trim('"')
+            if ($exe -match '^[A-Za-z]:\\.*\\OUTLOOK\.EXE\z' -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
+                Start-Process -FilePath $exe -ArgumentList '/recycle'
+                return $true
+            }
+        } catch { Write-Warning $_.Exception.Message }
+    }
+    foreach ($caminho in @('Microsoft Office\root\Office16\OUTLOOK.EXE', 'Microsoft Office\Office16\OUTLOOK.EXE')) {
+        try {
+            if (AbrirInstalado $caminho) { return $true }
+        } catch { Write-Warning $_.Exception.Message }
+    }
+    foreach ($novo in @($true, $false)) {
+        try {
+            if (AbrirDoMenu -nome 'Outlook' -OutlookNovo:$novo) { return $true }
+        } catch { Write-Warning $_.Exception.Message }
+    }
+    return $false
+}
+
+function AbrirOutlook {
+    if (IniciarOutlook) {
+        $sessao = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+        for ($i = 0; $i -lt 20; $i++) {
+            $janelas = Get-Process -Name OUTLOOK,olk -ErrorAction SilentlyContinue |
+                Where-Object { $_.SessionId -eq $sessao -and $_.MainWindowHandle -ne [IntPtr]::Zero }
+            if ($janelas) { return }
+            Start-Sleep -Milliseconds 500
+        }
+        if (!(Confirmar 'Nao detectei uma janela do Outlook em 10 segundos. Abrir o Outlook no navegador?')) { return }
+    }
+    Start-Process 'https://outlook.office.com/mail/'
+}
+
 try {
     if ($args.Count -eq 0) {
         if ((Test-Path -LiteralPath $chave) -and
@@ -58,7 +98,9 @@ try {
         Set-Item -LiteralPath $chave -Value 'URL:Bebi PC'
         New-ItemProperty -LiteralPath $chave -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
         Set-Item -LiteralPath $chaveComando -Value $registro
-        Informar 'Assistente instalado. Volte ao chat e tente: abrir Outlook.'
+        if (Confirmar 'Bebi PC 2026.54 instalado. Abrir o Outlook agora para testar?') {
+            AbrirOutlook
+        }
         return
     }
 
@@ -100,23 +142,7 @@ try {
 
     $sistema = [Environment]::SystemDirectory
     switch ($acao) {
-        'outlook' {
-            foreach ($caminhoOffice in @('Microsoft Office\root\Office16\OUTLOOK.EXE', 'Microsoft Office\Office16\OUTLOOK.EXE')) {
-                try {
-                    if (AbrirInstalado $caminhoOffice) { return }
-                } catch {
-                    Write-Warning $_.Exception.Message
-                }
-            }
-            foreach ($novo in @($true, $false)) {
-                try {
-                    if (AbrirDoMenu -nome 'Outlook' -OutlookNovo:$novo) { return }
-                } catch {
-                    Write-Warning $_.Exception.Message
-                }
-            }
-            Start-Process 'https://outlook.office.com/mail/'
-        }
+        'outlook' { AbrirOutlook }
         'navegador' { Start-Process 'https://www.microsoft.com/' }
         'chrome' {
             if (!(AbrirInstalado 'Google\Chrome\Application\chrome.exe')) { Informar 'Google Chrome nao encontrado.' 'Warning' }
