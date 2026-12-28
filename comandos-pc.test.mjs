@@ -46,3 +46,22 @@ test('o protocolo do assistente aceita os mesmos comandos locais do chat', () =>
     'desligar o PC', 'reiniciar o PC', 'bloquear o PC',
   ].map(reconhecer).sort());
 });
+
+test('Outlook seleciona aplicativo ou navegador conforme o pedido e a permissão', () => {
+  const urls = [];
+  const pc = runInNewContext(codigo + '\ncomandosPC', {
+    navigator: { platform: 'Win32' },
+    appendMessage() {},
+    window: { location: { assign: url => urls.push(url) } },
+  });
+  for (const [texto, acesso] of [
+    ['Abrir Outlook', false],
+    ['Abrir Outlook', true],
+    ['Bebi, abra meu Outlook na web', true],
+  ]) pc.mostrar(texto, pc.reconhecer(texto), acesso);
+  assert.deepEqual(urls, [
+    'https://outlook.office.com/mail/',
+    'bebi-pc://executar/outlook',
+    'https://outlook.office.com/mail/',
+  ]);
+});
