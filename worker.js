@@ -357,7 +357,7 @@ function enquadrarRio(pedido) {
   return !/\b(?:apenas|somente|so|retrato|pessoa\w*|casal|selfie|meu|minha|familia|mulher|homem|animal|cachorro|praia|copacabana|ipanema|maracana|pao de acucar|leblon|lapa|carnaval|bairro|rua|estadio|floresta|cachoeira|barco|rio amazonas|curso de agua)\b/.test(q);
 }
 
-function comporVistaRio(pedido, traducao, repetir = false) {
+function comporVistaRio(traducao, repetir = false) {
   const foco = repetir
     ? 'Close aerial view of the single monumental Christ the Redeemer statue on Corcovado, Rio de Janeiro, Brazil. The statue dominates the foreground.'
     : 'Christ the Redeemer (Cristo Redentor) on Corcovado, Rio de Janeiro, Brazil, prominent in the foreground.';
@@ -372,7 +372,7 @@ function cenaDeViagem(pedido) {
     .replace(/^(?:uma? )?(?:imagem|vista|foto|fotografia|paisagem|panorama)(?: realista)? (?:do|da|de) /, '')
     .replace(/ por favor$/, '');
   if (/^(?:o )?(?:rio(?: de janeiro)?|rj|cristo redentor)$/.test(q)) {
-    return 'Natural aerial travel photography, soft morning sunlight on pale stone, forested summit, detailed blue bay and Rio cityscape far below, realistic colors.';
+    return 'Frontal aerial travel photograph of the iconic bearded stone figure, soft morning sunlight on pale stone, forested summit, detailed blue bay and Rio cityscape far below, realistic colors.';
   }
   if (/^(?:cuba|havana|la habana|havana cuba|havana em cuba)$/.test(q)) {
     return 'Travel photograph of the curved Malecón seafront in Havana, Cuba. Oblique street-level view along the promenade. On the left, weathered pastel arcades and wrought-iron balconies. On the right, a turquoise sea with waves breaking against the low stone seawall, a few walkers. One distinctive 1950s Cuban car on an otherwise quiet avenue. Warm side light, true-to-life colors, candid detail, balanced exposure.';
@@ -383,14 +383,16 @@ function cenaDeViagem(pedido) {
 // A visão pode falhar ou estar indisponível. Só uma resposta negativa explícita
 // autoriza gastar uma segunda geração. Uma falha na checagem preserva a imagem.
 async function avaliarCristo(env, imagem) {
-  const saida = await env.AI.run(MODELO_VISAO, {
+  const { resultado } = await chamarIA(env, MODELO_VISAO, {
     image: base64ParaBytes(imagem),
-    prompt: 'Look at the image itself. Is a large, clearly recognizable Christ the Redeemer statue visible with head, body, and both outstretched arms fully in frame? Reply YES if clearly visible, NO if missing, tiny or cropped, UNKNOWN if unsure.',
-    max_tokens: 6,
-  });
-  const resposta = (saida?.response || saida?.description || saida?.text || '').trim();
-  if (/^yes[.!]?$/i.test(resposta)) return 'visivel';
-  if (/^no[.!]?$/i.test(resposta)) return 'rever';
+    prompt: 'O Cristo Redentor aparece em destaque, com a cabeça, o corpo e ambos os braços inteiros nesta imagem? ' +
+      'Responda apenas SIM, NÃO ou INCERTO. Se estiver minúsculo, ausente ou cortado, responda NÃO.',
+    max_tokens: 32,
+  }, null);
+  const texto = resultado?.response || resultado?.description || resultado?.text || '';
+  const resposta = semAcento(texto).replace(/[*_"'\x60]/g, '').trim();
+  if (/^(?:sim|yes)\b/.test(resposta) && !/\b(?:mas|porem|but|uncertain|incerto|nao|not)\b/.test(resposta)) return 'visivel';
+  if (/^(?:nao|no)\b/.test(resposta) && !/\b(?:sei|posso|consigo|tenho certeza|sure)\b/.test(resposta)) return 'rever';
   return 'indisponivel';
 }
 
@@ -510,7 +512,7 @@ async function gerarImagem(env, body) {
   const editando = typeof body.origem === 'string' && body.origem.length > 0;
   const rio = !editando && enquadrarRio(pedido);
   const traducao = (!editando && cenaDeViagem(pedido)) || await promptDeImagem(env, pedido);
-  let prompt = rio ? comporVistaRio(pedido, traducao) : traducao;
+  let prompt = rio ? comporVistaRio(traducao) : traducao;
 
   try {
     if (editando) {
@@ -558,10 +560,10 @@ async function gerarImagem(env, body) {
     if (rio) {
       const restante = () => 43000 - (Date.now() - inicio);
       const avaliar = async () => restante() < 1000 ? 'indisponivel' :
-        await comPrazo(() => avaliarCristo(env, base64), Math.min(6500, restante())) || 'indisponivel';
+        await comPrazo(() => avaliarCristo(env, base64), Math.min(10000, restante())) || 'indisponivel';
       verificacao = await avaliar();
       if (verificacao === 'rever' && restante() > 8000) {
-        const novoPrompt = comporVistaRio(pedido, traducao, true);
+        const novoPrompt = comporVistaRio(traducao, true);
         const nova = await comPrazo(() => env.AI.run(MODELO_IMAGEM, { prompt: novoPrompt, steps: 6 }), restante());
         if (nova?.image) {
           base64 = nova.image;
