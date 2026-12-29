@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import worker from './worker.js';
 
 const url = 'https://bebi.test/';
@@ -332,9 +333,10 @@ test('vistas do Rio destacam o Cristo inteiro e preservam o estilo solicitado', 
     const resposta = await chamar({desenhar:pedido},async (modelo,entrada)=>{
       if (modelo.includes('vision')) return {description:'YES'};
       if (!modelo.includes('flux')) return {response:'Watercolor, blue sky.'};
-      assert.match(entrada.prompt,/^Christ the Redeemer/);
-      assert.match(entrada.prompt,/both hands inside the frame/);
-      if (pedido.includes('aquarela')) assert.match(entrada.prompt,/Watercolor/);
+      const prompt = entrada.multipart ? (await lerFormFoto(entrada)).get('prompt') : entrada.prompt;
+      assert.match(prompt,/^Christ the Redeemer/);
+      assert.match(prompt,/both hands inside the frame/);
+      if (pedido.includes('aquarela')) assert.match(prompt,/Watercolor/);
       return {image:btoa('vista')};
     });
     assert.equal((await resposta.json()).verificacao,'visivel');
@@ -412,4 +414,72 @@ test('aceita respostas da visão em português e preserva a imagem em caso de d�
     assert.equal(d.verificacao,status);
     assert.equal(geradas,tentativas);
   }
+});
+
+function lerFormFoto({multipart}) {
+  return new Response(multipart.body, {headers:{'Content-Type':multipart.contentType}}).formData();
+}
+
+test('fotografia com perspectiva natural, orientação e tipos de arquivo', async()=>{
+  for (const [pedido,largura,altura,tema] of [
+    ['Gere uma imagem realista do Rio',1216,832,/soapstone mosaic/],
+    ['Cuba mais realista',1216,832,/wide weathered asphalt/i],
+    ['foto vertical de uma praça',832,1216,/photograph/],
+    ['foto quadrada de Havana',1024,1024,/photograph/]
+  ]) {
+    const d=await (await chamar({desenhar:pedido},async(modelo,entrada)=>{
+      if(modelo.includes('vision'))return {response:'Sim'};
+      if(!modelo.includes('flux')){
+        assert.match(entrada.messages[0].content,/documentary photograph/);
+        return {response:'A photograph'};
+      }
+      assert.match(modelo,/flux-2-klein-4b/);
+      const form=await lerFormFoto(entrada);
+      assert.equal(+form.get('width'),largura);
+      assert.equal(+form.get('height'),altura);
+      assert.match(form.get('prompt'),tema);
+      return {image:'iVBORw0KGgo='};
+    })).json();
+    assert.equal(d.tipo,'image/png');
+  }
+});
+
+test('indisponibilidade técnica usa modelo anterior e mantém o assunto',async()=>{
+  const modelos=[];
+  const d=await (await chamar({desenhar:'Havana'},async (modelo,entrada)=>{
+    modelos.push(modelo);
+    if(entrada.multipart)throw new Error('3040 out of capacity');
+    assert.match(entrada.prompt,/Malecón/);
+    return {image:btoa('ok')};
+  })).json();
+  assert.equal(modelos.length,2);
+  assert.match(d.modelo,/flux-1-schnell/);
+});
+
+test('não repete a geração em caso de rejeição de conteúdo',async()=>{
+  let chamadas=0;
+  const r=await chamar({desenhar:'Havana'},async()=>{chamadas++;throw new Error('moderation rejected')});
+  assert.equal(r.status,502);
+  assert.equal(chamadas,1);
+});
+
+test('mais realista reaproveita a descrição da última imagem e preserva o assunto',async()=>{
+  const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+  const trecho=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)));
+  const obter=new Function(trecho('function normalizarBuscaBebi','function fonteDoAssunto')+
+    trecho('function pedidoMaisRealista','async function desenharNaConversa')+';return pedidoMaisRealista')();
+  const anterior={papel:'ai',texto:'🎨 [imagem gerada: Havana in watercolor]'};
+  const q='agora ajuste pra algo mais real';
+  assert.equal(obter(q,anterior),'Havana in watercolor');
+  assert.equal(obter('mais realista',anterior),'Havana in watercolor');
+  assert.equal(obter('mais realista',{papel:'ai',texto:'Oi'}),'');
+  assert.equal(obter('mais realista',{...anterior,papel:'user'}),'');
+  assert.equal(obter('qual é a capital de Cuba?',anterior),'');
+  const d=await (await chamar({desenhar:obter(q,anterior),realismo:true},async(modelo,entrada)=>{
+    if(entrada.multipart)return {image:btoa('foto')};
+    assert.match(entrada.messages.at(-1).content,/fotografia documental.*Havana/);
+    return {response:'Photo of Havana'};
+  })).json();
+  assert.equal(d.realismo,true);
+  assert.match(d.modelo,/flux-2-klein/);
 });
