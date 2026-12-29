@@ -346,6 +346,7 @@ export default {
 // Distingue uma vista da cidade de um curso d'água ou de uma foto específica.
 function enquadrarRio(pedido) {
   const q = semAcento(pedido).replace(/[^a-z0-9]+/g, ' ').trim();
+  if (/\b(?:cuba|havana|habana)\b/.test(q)) return false;
   const cristo = /\b(?:cristo redentor|christ the redeemer|corcovado)\b/.test(q);
   const cidade = /\b(?:rio de janeiro|cidade do rio|cidade maravilhosa|rj)\b/.test(q) ||
     /^(?:(?:ger[ae]r?|cri[ae]r?|faca|faz|desenhe|mostre) )?(?:(?:uma? )?(?:imagem|foto|vista|paisagem|panorama|desenho) (?:do|de) )?(?:o )?rio(?: ao (?:amanhecer|entardecer|por do sol)| a noite)?$/.test(q);
@@ -361,6 +362,22 @@ function comporVistaRio(pedido, traducao, repetir = false) {
     ? 'Close aerial view of the single monumental Christ the Redeemer statue on Corcovado, Rio de Janeiro, Brazil. The statue dominates the foreground.'
     : 'Christ the Redeemer (Cristo Redentor) on Corcovado, Rio de Janeiro, Brazil, prominent in the foreground.';
   return (foco + ' Entire Art Deco statue from head to pedestal, both arms stretched horizontally, both hands inside the frame, clear margins. Make it about half the frame height, clearly separated from the distant city. ' + traducao).slice(0, 1000);
+}
+
+// Para pedidos curtos usamos uma cena bem definida. Um lugar mais específico,
+// uma edição ou um estilo solicitado continuam com a tradução do pedido.
+function cenaDeViagem(pedido) {
+  const q = semAcento(pedido).replace(/[^a-z0-9]+/g, ' ').trim()
+    .replace(/^(?:bebi )?(?:por favor )?(?:me )?(?:ger[ae]r?|cri[ae]r?|faca|faz|fazer|mostre|quero) (?:pra mim )?/, '')
+    .replace(/^(?:uma? )?(?:imagem|vista|foto|fotografia|paisagem|panorama)(?: realista)? (?:do|da|de) /, '')
+    .replace(/ por favor$/, '');
+  if (/^(?:o )?(?:rio(?: de janeiro)?|rj|cristo redentor)$/.test(q)) {
+    return 'Natural aerial travel photography, soft morning sunlight on pale stone, forested summit, detailed blue bay and Rio cityscape far below, realistic colors.';
+  }
+  if (/^(?:cuba|havana|la habana|havana cuba|havana em cuba)$/.test(q)) {
+    return 'Travel photograph of the curved Malecón seafront in Havana, Cuba. Oblique street-level view along the promenade. On the left, weathered pastel arcades and wrought-iron balconies. On the right, a turquoise sea with waves breaking against the low stone seawall, a few walkers. One distinctive 1950s Cuban car on an otherwise quiet avenue. Warm side light, true-to-life colors, candid detail, balanced exposure.';
+  }
+  return '';
 }
 
 // A visão pode falhar ou estar indisponível. Só uma resposta negativa explícita
@@ -492,9 +509,7 @@ async function gerarImagem(env, body) {
   const inicio = Date.now();
   const editando = typeof body.origem === 'string' && body.origem.length > 0;
   const rio = !editando && enquadrarRio(pedido);
-  const traducao = rio && /^(?:(?:ger[ae]r?|cri[ae]r?|faca|faz|mostre|quero) )?(?:(?:uma? )?(?:imagem|vista|foto|paisagem|panorama) (?:do|de) )?(?:o )?(?:rio(?: de janeiro)?|rj|cristo redentor)[.!? ]*$/.test(semAcento(pedido))
-    ? 'Natural travel photography, sunlit pale stone, detailed blue bay and city far below.'
-    : await promptDeImagem(env, pedido);
+  const traducao = (!editando && cenaDeViagem(pedido)) || await promptDeImagem(env, pedido);
   let prompt = rio ? comporVistaRio(pedido, traducao) : traducao;
 
   try {
