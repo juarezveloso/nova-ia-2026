@@ -1096,7 +1096,7 @@
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.56</div>
+  <div class="badge">v2026.57</div>
 </header>
 
 
@@ -1402,6 +1402,7 @@ async function sendMessage() {
   const visivel = nomes.length
     ? (texto ? texto + '\n\n' : '') + '📎 ' + nomes.join(' • ')
     : texto;
+  const cenaAnterior = !prontos.length && pedidoMaisRealista(texto, linhasDaConversa.at(-1));
   appendMessage('user', visivel);
 
   // Planta anexada + pedido de 3D vem ANTES do desenho: "gere uma imagem 3D da
@@ -1423,13 +1424,13 @@ async function sendMessage() {
   }
 
   // Pedido de desenho segue por outro caminho: gera imagem em vez de texto.
-  const modoImagem = querImagem(texto, !!imagem);
+  const modoImagem = cenaAnterior ? 'gerar' : querImagem(texto, !!imagem);
   if (modoImagem) {
     anexos.length = 0;
     renderizarAnexos();
     desligarModoDesenho();
     try {
-      await desenharNaConversa(texto, modoImagem === 'transformar' ? imagem.base64 : null);
+      await desenharNaConversa(cenaAnterior || texto, modoImagem === 'transformar' ? imagem.base64 : null, !!cenaAnterior);
     } finally {
       btn.disabled = false;
       input.focus();
@@ -3212,7 +3213,7 @@ const PEDE_DESENHO = new RegExp(
   // "crie uma planilha" e "gere um relatório" cairiam aqui.
   '\\b(ger[ae]\\w*|cri[ae]\\w*|fa[çc]a|monte|imagine)\\b' +
   '[^.!?]{0,60}' +
-  '\\b(imagem|imagens|foto|fotos|desenho|ilustra[çc][ãa]o|logo|logotipo|figura|' +
+  '\\b(imagem|imagens|foto|fotos|fotografia|fotografias|desenho|ilustra[çc][ãa]o|logo|logotipo|figura|' +
   'arte|banner|[íi]cone|cartaz|capa|avatar|retrato|paisagem)\\b', 'i');
 
 let modoDesenho = false;
@@ -3238,12 +3239,21 @@ function desligarModoDesenho() {
 function querImagem(texto, temImagem) {
   const comando = normalizarBuscaBebi(texto);
   const fazImagem = /^(?:bebi )?(?:por favor )?(?:me )?(?:faz|fazer) (?:pra mim )?(?:uma? )?(?:imagem|foto|ilustracao|desenho|paisagem|retrato|arte|cartaz|logo|banner)\b/.test(comando);
-  const pedidoDireto = /^(?:uma? )?(?:imagem|foto|ilustracao|desenho|paisagem) (?:do|da|de) (?:rio(?: de janeiro)?|cristo redentor|corcovado|rj)(?: por favor)?$/.test(comando);
+  const pedidoDireto = /^(?:uma? )?(?:imagem|foto|fotografia|ilustracao|desenho|paisagem)(?: (?:bem |mais )?realista)? (?:do|da|de) (?:rio(?: de janeiro)?|cristo redentor|corcovado|rj|cuba|havana)(?: por favor)?$/.test(comando);
   if (!modoDesenho && !fazImagem && !pedidoDireto && !PEDE_DESENHO.test(texto || '')) return null;
   return temImagem ? 'transformar' : 'gerar';
 }
 
-async function desenharNaConversa(pedido, origemBase64) {
+// Só retoma a imagem imediatamente anterior da mesma conversa. Usa a descrição
+// registrada na conversa, sem reenviar fotos ou arquivos pessoais.
+function pedidoMaisRealista(texto, anterior) {
+  if (anterior?.papel !== 'ai') return '';
+  const q = normalizarBuscaBebi(texto);
+  if (!/^(?:agora )?(?:(?:ajuste|ajusta|deixe|deixa|faca|faz|refaca|refaz|quero|torne) )?(?:(?:pra|para) )?(?:(?:algo|isso|a foto|a imagem|uma versao|ela) )?(?:bem )?mais (?:real|realista|natural)(?: por favor)?$/.test(q)) return '';
+  return anterior.texto.match(/^🎨 \[imagem gerada: ([\s\S]+)\]$/)?.[1] || '';
+}
+
+async function desenharNaConversa(pedido, origemBase64, realismo = false) {
   const texto = (pedido || '').trim() ||
     (origemBase64 ? 'melhore esta imagem' : '');
   if (!texto) {
@@ -3267,6 +3277,7 @@ async function desenharNaConversa(pedido, origemBase64) {
   }, 2000);
   try {
     const corpo = { desenhar: texto };
+    if (realismo) corpo.realismo = true;
     if (origemBase64) { corpo.origem = origemBase64; corpo.forca = 0.6; }
 
     const res = await enviarAoServidor(corpo);
@@ -3308,7 +3319,7 @@ function mostrarImagem(dataUrl, dados, pedido) {
   const intro = document.createElement('div');
   intro.textContent = (dados && dados.recriada)
     ? 'Redesenhei a imagem com a mudança que você pediu:'
-    : 'Prontinho:';
+    : dados?.realismo ? 'Nova versão fotográfica da cena' : 'Prontinho:';
   if (dados?.verificacao === 'rever') {
     intro.textContent = 'O Cristo pode ter ficado pequeno ou fora do enquadramento. Você pode pedir outra versão.';
   } else if (dados?.verificacao === 'indisponivel') {
@@ -3322,7 +3333,7 @@ function mostrarImagem(dataUrl, dados, pedido) {
   img.src = dataUrl;
   img.alt = (dados && dados.prompt) || 'imagem gerada';
   caixa.appendChild(img);
-  caixa.appendChild(criarAcoesDeImagem(img, pedido));
+  caixa.appendChild(criarAcoesDeImagem(img, pedido, dados?.realismo));
   bolha.appendChild(caixa);
 
   if (dados && dados.prompt) {
@@ -3362,7 +3373,7 @@ const ACOES_IMAGEM = [
   ['📉 reduzir', 'reduzir'],
 ];
 
-function criarAcoesDeImagem(img, pedido) {
+function criarAcoesDeImagem(img, pedido, realismo = false) {
   const acoes = document.createElement('div');
   acoes.className = 'img-acoes';
 
@@ -3384,7 +3395,7 @@ function criarAcoesDeImagem(img, pedido) {
     const outra = document.createElement('button');
     outra.className = 'btn-baixar';
     outra.textContent = '🔄 outra versão';
-    outra.onclick = function () { desenharNaConversa(pedido, null); };
+    outra.onclick = function () { desenharNaConversa(pedido, null, realismo); };
     acoes.appendChild(outra);
   }
   return acoes;
@@ -3446,7 +3457,7 @@ function baixarImagem(img) {
   const binario = atob(partes[1]);
   const bytes = new Uint8Array(binario.length);
   for (let i = 0; i < binario.length; i++) bytes[i] = binario.charCodeAt(i);
-  const extensao = tipo.indexOf('png') !== -1 ? 'png' : 'jpg';
+  const extensao = tipo === 'image/webp' ? 'webp' : tipo === 'image/png' ? 'png' : 'jpg';
   const agora = new Date();
   const carimbo = agora.getHours() + 'h' + String(agora.getMinutes()).padStart(2, '0');
   baixarBlob(new Blob([bytes], { type: tipo }), 'imagem-' + carimbo + '.' + extensao);
