@@ -342,7 +342,7 @@ test('vistas do Rio destacam o Cristo inteiro e preservam o estilo solicitado', 
 });
 
 test('respeita exclusões, rios, outros temas e enquadramentos específicos', async () => {
-  for (const pedido of ['um rio na floresta','Rio de Janeiro sem o Cristo','apenas a praia de Copacabana no Rio de Janeiro','mapa do Rio de Janeiro', 'Rio Grande do Sul','um retrato no Rio de Janeiro', 'foto de Cuba']) {
+  for (const pedido of ['um rio na floresta','Rio de Janeiro sem o Cristo','apenas a praia de Copacabana no Rio de Janeiro','mapa do Rio de Janeiro', 'Rio Grande do Sul','um retrato no Rio de Janeiro', 'foto de Salvador']) {
     const d=await (await chamar({desenhar:pedido}, async modelo => modelo.includes('flux') ?
       {image:btoa('foto')} : {response:'Requested composition'})).json();
     assert.equal(d.prompt,'Requested composition');
@@ -373,5 +373,31 @@ test('preserva a primeira imagem se faltar visão ou a segunda geração falhar'
     assert.equal(d.imagem,btoa('vista'));
     assert.equal(d.verificacao,falha==='visao'?'indisponivel':'rever');
     assert.equal(imagens,falha==='visao'?1:2);
+  }
+});
+
+test('dá identidade à orla de Havana sem substituir destinos específicos ou estilos',async()=>{
+  for(const pedido of ['Cuba','foto de Cuba','gerar uma imagem de Cuba','faz uma foto de Havana','Cuba ao estilo de aquarela','uma foto de Varadero em Cuba','Rio de Janeiro e Cuba juntos']){
+    const d=await (await chamar({desenhar:pedido},async modelo=>modelo.includes('flux')?
+      {image:btoa('vista')}:{response:'Custom scene'})).json();
+    if (/aquarela|Varadero|juntos/.test(pedido)) assert.equal(d.prompt,'Custom scene');
+    else {
+      assert.match(d.prompt,/Malecón.*Havana/);
+      assert.match(d.prompt,/One distinctive 1950s Cuban car/);
+    }
+    assert.equal(d.verificacao,undefined);
+  }
+});
+
+test('na edição de uma foto, mantém o original no fluxo de edição sem impor uma vista padrão',async()=>{
+  for(const pedido of ['Rio de Janeiro','Cuba']){
+    const d=await (await chamar({desenhar:pedido,origem:btoa('foto')},async (modelo,entrada)=>{
+      if(!entrada.image_b64) return {response:'Edit original photo'};
+      assert.equal(entrada.image_b64,btoa('foto'));
+      assert.equal(entrada.prompt,'Edit original photo');
+      return new Response('resultado').body;
+    })).json();
+    assert.equal(d.imagem,btoa('resultado'));
+    assert.equal(d.verificacao,undefined);
   }
 });
