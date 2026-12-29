@@ -358,12 +358,23 @@
   #dispositivos-video { width: 100%; max-height: 35vh; background: #000; }
   #dispositivos-jogos { overflow-wrap: anywhere; }
 
-  #painel-codigo, #painel-agentes {
+  #painel-codigo, #painel-agentes, #oj-painel {
     width: min(960px, calc(100% - 24px)); max-height: 90dvh; margin: auto; padding: 18px;
     color: var(--text); background: var(--surface); border: 1px solid var(--border);
     border-radius: 14px; overflow: auto;
   }
-  #painel-codigo::backdrop, #painel-agentes::backdrop { background: rgba(0,0,0,.72); }
+  #oj-painel { width: min(600px, calc(100% - 24px)); line-height: 1.5; }
+  #oj-painel label, #oj-painel details { display:block; margin:10px 0; font-size:14px; }
+  #oj-painel summary { cursor:pointer; color:var(--accent2); }
+  #oj-painel :is(select,input,textarea) { display:block; width:100%; font:inherit; font-size:16px; margin-top:5px; padding:9px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--text); }
+  #oj-painel textarea { resize:vertical; min-height:95px; }
+  #oj-painel p { margin:6px 0; font-size:14px; }
+  #oj-painel [hidden] { display:none!important; }
+  #oj-painel a, #oj-status { color:var(--accent2); }
+  #oj-painel button:disabled { opacity:.55; }
+  #oj-resposta { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+  #oj-painel small { color:var(--muted); }
+  #painel-codigo::backdrop, #painel-agentes::backdrop, #oj-painel::backdrop { background: rgba(0,0,0,.72); }
   #painel-codigo input, #painel-codigo select { width: 100%; margin: 6px 0; }
   #painel-agentes label { display: block; margin-top: 10px; }
   #painel-agentes select, #painel-agentes input { display: block; width: 100%; margin: 4px 0 10px; padding: 8px 10px; border: 1px solid #786895; border-radius: 8px; background: #1e182a; color: #fff; }
@@ -1026,6 +1037,7 @@
     <button class="painel-x" onclick="fecharPainel()" title="Fechar">&times;</button>
   </div>
   <button id="nova-conversa" onclick="novaConversa()">+ Nova conversa</button>
+  <button id="oj-abrir" type="button" class="btn-baixar" aria-haspopup="dialog">OpenJarvis</button>
   <button id="abrir-agentes" type="button" class="btn-baixar" aria-haspopup="dialog">Agentes</button>
   <button id="abrir-codigo" type="button" class="btn-baixar">Espaço de código</button>
   <button id="abrir-dispositivos" type="button" class="btn-baixar">Periféricos</button>
@@ -1096,7 +1108,7 @@
   <button id="voz-ia-btn" onclick="alternarVozIA()" title="Ler as respostas em voz alta" aria-pressed="false">
     <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="onda" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="onda" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
   </button>
-  <div class="badge">v2026.57</div>
+  <div class="badge">v2026.58</div>
 </header>
 
 
@@ -1148,6 +1160,48 @@ Como posso te ajudar hoje?</div>
 <pre id="log-voz"></pre>
 
 <div id="dropzone">Solte os arquivos aqui para analisar 📄</div>
+
+<dialog id="oj-painel" aria-labelledby="oj-titulo">
+  <div class="dispositivos-topo">
+    <h2 id="oj-titulo">Bebi · OpenJarvis</h2>
+    <form method="dialog"><button class="btn-baixar" aria-label="Fechar OpenJarvis">Fechar</button></form>
+  </div>
+  <label>Quem responde
+    <select id="oj-destino">
+      <option value="bebi">Bebi na nuvem</option>
+      <option value="local">OpenJarvis neste aparelho</option>
+    </select>
+  </label>
+  <p id="oj-aviso"></p>
+  <div id="oj-config" hidden>
+    <div id="oj-acesso">
+      <details>
+        <summary>Como conectar no Windows</summary>
+        <p>Abra esta página no mesmo computador em que instalou o <a href="https://github.com/open-jarvis/OpenJarvis" target="_blank" rel="noopener noreferrer">OpenJarvis</a> com o Ollama e um modelo configurado.</p>
+        <p>Com o Ollama ativo, <a href="Bebi-OpenJarvis.cmd" download>baixe o iniciador para Windows</a> e abra o arquivo. Ele inicia o servidor em 127.0.0.1 na porta 8000. Mantenha a janela aberta e copie a chave exibida para o campo abaixo.</p>
+        <p>Se o navegador pedir, permita acesso à rede local. Para encerrar o servidor, pressione Ctrl+C na janela do iniciador.</p>
+      </details>
+      <label>Chave do servidor
+        <input id="oj-chave" type="password" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Somente nesta aba">
+      </label>
+      <button class="btn-baixar" id="oj-conectar" type="button">Conectar</button>
+    </div>
+    <div id="oj-selecao" hidden>
+      <label>Modelo do servidor<select id="oj-modelo"></select></label>
+      <button class="btn-baixar" id="oj-sair" type="button">Desconectar</button>
+    </div>
+  </div>
+  <label>Tarefa<select id="oj-tarefa"></select></label>
+  <label>Mensagem ou conteúdo<textarea rows="5" id="oj-texto" maxlength="12000"></textarea></label>
+  <div class="dispositivos-acoes">
+    <button type="button" class="btn-baixar destaque" id="oj-enviar">Consultar Bebi</button>
+    <button type="button" class="btn-baixar" id="oj-cancelar" hidden>Cancelar</button>
+  </div>
+  <p id="oj-status" role="status"></p>
+  <div id="oj-resposta"></div>
+  <small>Atalhos no chat · /ata · /tarefas · /email · /dados · /jarvis<br>
+  Copie a resposta antes de fechar. <a href="OPENJARVIS-LICENSE.txt" target="_blank" rel="noopener noreferrer">Créditos e licença</a></small>
+</dialog>
 
 <dialog id="painel-agentes" aria-labelledby="agentes-titulo">
   <div class="dispositivos-topo">
@@ -1247,6 +1301,7 @@ Como posso te ajudar hoje?</div>
   <p class="hint">Enter para enviar • 🎤 fale • 📎 anexe • 🎨 desenhe • 🏠 anexe uma planta e peça "em 3D"</p>
 </div>
 
+<script src="openjarvis.js?v=2026.58"></script>
 <script src="aprendizado.js?v=2026.40"></script>
 <script src="comandos-pc.js?v=2026.54"></script>
 <script>
@@ -1324,6 +1379,9 @@ function suggest(text) {
   sendMessage();
 }
 
+const abrirJarvis = typeof bebiJarvis !== 'undefined' ? bebiJarvis.iniciar(WORKER_URL) : null;
+if (!abrirJarvis) document.getElementById('oj-abrir').hidden = true;
+
 const botaoAcessoPC = document.getElementById('acesso-pc');
 let acessoPC = false;
 botaoAcessoPC.onclick = function () {
@@ -1335,6 +1393,11 @@ botaoAcessoPC.onclick = function () {
 function enviarComandoFalado() {
   const campo = document.getElementById('user-input');
   if (anexos.length || document.getElementById('send-btn').disabled) return;
+  if (abrirJarvis && bebiJarvis.interpretar(campo.value)) {
+    if (ouvindo) pararVoz();
+    void sendMessage();
+    return;
+  }
   const pedido = comandosPC.reconhecer(campo.value.trim());
   if (!pedido || (!acessoPC && pedido !== 'outlook-web')) return;
   if (ouvindo) pararVoz();
@@ -1364,6 +1427,20 @@ async function sendMessage() {
   const prontos = anexos.filter(function (a) { return a.status === 'pronto'; });
   if (!texto && !prontos.length) return;
 
+  // Interceptar antes do PC, da busca e do histórico. Na falta do conector,
+  // não redirecionar uma consulta local ao serviço de nuvem.
+  if (/^(?:\/(?:ata|tarefas|email|dados)|\/?(?:openjarvis|jarvis))(?=$|[\s,:;])/i.test(texto)) {
+    if (!abrirJarvis || prontos.length || texto.length > 12000) {
+      appendMessage('ai', !abrirJarvis ? 'OpenJarvis não carregou. Atualize a página.' :
+        'Para usar o OpenJarvis, retire os anexos e cole até 12 mil caracteres.');
+      return;
+    }
+    const comando = bebiJarvis.interpretar(texto);
+    input.value = '';
+    autoResize(input);
+    abrirJarvis(comando);
+    return;
+  }
   const acaoPC = prontos.length ? null : comandosPC.reconhecer(texto);
   if (acaoPC) {
     document.getElementById('suggestions').style.display = 'none';
