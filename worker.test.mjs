@@ -401,3 +401,15 @@ test('na edição de uma foto, mantém o original no fluxo de edição sem impor
     assert.equal(d.verificacao,undefined);
   }
 });
+
+test('aceita respostas da visão em português e preserva a imagem em caso de dúvida',async()=>{
+  for(const [texto,status,tentativas] of [['**Sim.**','visivel',1],['Não. Está cortado.','rever',2],['Não consigo identificar.','indisponivel',1],['Incerto','indisponivel',1]]){
+    let geradas=0;
+    const d=await (await chamar({desenhar:'gera uma imagem do Rio de Janeiro'},async modelo=>{
+      if(modelo.includes('flux')) return {image:btoa('foto'+(++geradas))};
+      return {response:texto};
+    })).json();
+    assert.equal(d.verificacao,status);
+    assert.equal(geradas,tentativas);
+  }
+});
