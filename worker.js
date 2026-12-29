@@ -41,6 +41,7 @@ const MODELO_VISAO_RESERVA = '@cf/llava-hf/llava-1.5-7b-hf';
 // imagem — menos que uma pergunta com documento anexado. Editar custa mais,
 // porque o img2img roda 20 passos de difusão em vez de 6.
 const MODELO_IMAGEM = '@cf/black-forest-labs/flux-1-schnell';
+const MODELO_FOTO = '@cf/black-forest-labs/flux-2-klein-4b';
 
 // Modelos capazes de transformar uma imagem existente (img2img), em ordem de
 // preferência. Medido em 26/08/2026: o sd-1.5-img2img (Beta) vive sem
@@ -345,7 +346,7 @@ export default {
 
 // Distingue uma vista da cidade de um curso d'água ou de uma foto específica.
 function enquadrarRio(pedido) {
-  const q = semAcento(pedido).replace(/[^a-z0-9]+/g, ' ').trim();
+  const q = normalizarPedidoVisual(pedido);
   if (/\b(?:cuba|havana|habana)\b/.test(q)) return false;
   const cristo = /\b(?:cristo redentor|christ the redeemer|corcovado)\b/.test(q);
   const cidade = /\b(?:rio de janeiro|cidade do rio|cidade maravilhosa|rj)\b/.test(q) ||
@@ -366,18 +367,70 @@ function comporVistaRio(traducao, repetir = false) {
 
 // Para pedidos curtos usamos uma cena bem definida. Um lugar mais específico,
 // uma edição ou um estilo solicitado continuam com a tradução do pedido.
+function normalizarPedidoVisual(pedido) {
+  return semAcento(pedido).replace(/[^a-z0-9]+/g, ' ').trim()
+    .replace(/\b(?:(?:bem|mais|muito|ultra|super|hiper) )?(?:real|(?:foto|ultra|super|hiper)?realista|fotografica|fotorrealista)\b/g, '')
+    .replace(/\s+/g, ' ').trim();
+}
+
 function cenaDeViagem(pedido) {
-  const q = semAcento(pedido).replace(/[^a-z0-9]+/g, ' ').trim()
+  const q = normalizarPedidoVisual(pedido)
     .replace(/^(?:bebi )?(?:por favor )?(?:me )?(?:ger[ae]r?|cri[ae]r?|faca|faz|fazer|mostre|quero) (?:pra mim )?/, '')
     .replace(/^(?:uma? )?(?:imagem|vista|foto|fotografia|paisagem|panorama)(?: realista)? (?:do|da|de) /, '')
     .replace(/ por favor$/, '');
   if (/^(?:o )?(?:rio(?: de janeiro)?|rj|cristo redentor)$/.test(q)) {
-    return 'Frontal aerial travel photograph of the iconic bearded stone figure, soft morning sunlight on pale stone, forested summit, detailed blue bay and Rio cityscape far below, realistic colors.';
+    return 'Documentary aerial photograph from a slight three-quarter angle at statue height. ' +
+      'Weathered light gray soapstone mosaic, angular stylized face, straight robe folds. ' +
+      'Tiny visitors on the stone viewing terrace give scale. Behind the forested ridge, ' +
+      'dense neighborhoods and Guanabara Bay recede into coastal haze. Soft sidelight, true colors, fine natural grain.';
   }
   if (/^(?:cuba|havana|la habana|havana cuba|havana em cuba)$/.test(q)) {
-    return 'Travel photograph of the curved Malecón seafront in Havana, Cuba. Oblique street-level view along the promenade. On the left, weathered pastel arcades and wrought-iron balconies. On the right, a turquoise sea with waves breaking against the low stone seawall, a few walkers. One distinctive 1950s Cuban car on an otherwise quiet avenue. Warm side light, true-to-life colors, candid detail, balanced exposure.';
+    return 'Documentary street photograph along the curved Malecón seafront in Havana, Cuba. ' +
+      'Eye level, 35mm lens. A wide weathered asphalt boulevard with faded lane markings, ' +
+      'salt-worn pastel facades and iron balconies to the left. One distinctive 1950s Cuban car in the near lane. ' +
+      'To the right, a broad pavement with a few pedestrians, a low concrete seawall and breaking waves. ' +
+      'Soft late afternoon sun, subtle reflections, natural skin tones, realistic traffic spacing, slight sea mist.';
   }
   return '';
+}
+
+// Apenas novas cenas fotográficas passam pelo modelo de fotografia.
+// A câmera e o tratamento artístico expressos pelo usuário têm prioridade.
+function perfilFoto(pedido, realismo = false) {
+  const q = semAcento(pedido);
+  if (!realismo && /\b(?:aquarela|pintura|desenho|desenhe|ilustracao|ilustre|gravura|anime|manga|cartoon|cartum|caricatura|quadrinhos|grafite|pixel art|vetor|vetorial|colagem|3d|render|logotipo|logo|mapa|diagrama|planta baixa|banner|cartaz|icone|esboco|abstrato|abstrata|estilo de|nao realista|sem realismo)\b/.test(q)) return null;
+  const lugar = enquadrarRio(pedido) || /\b(?:havana|habana|cuba|paisagem|praia|cidade|panorama|panoramic[ao]|montanha|floresta|vista aerea|litoral|corcovado)\b/.test(q);
+  const vertical = /\b(?:vertical|em pe|9[:/]16)\b/.test(q);
+  const quadrada = /\b(?:quadrad[oa]|1[:/]1)\b/.test(q);
+  const ampla = /\b(?:horizontal|panoramic[ao]|16[:/]9)\b/.test(q) || (lugar && !/\b(?:retrato|selfie|close)\b/.test(q));
+  if (quadrada) return [1024,1024];
+  if (vertical) return [832,1216];
+  return ampla ? [1216,832] : [1024,1024];
+}
+
+async function renderizarCena(env, prompt, formato, repetir = false) {
+  if (formato) {
+    const dados = new FormData();
+    dados.set('prompt', prompt);
+    dados.set('width', String(formato[0]));
+    dados.set('height', String(formato[1]));
+    const form = new Response(dados);
+    try {
+      const foto = await env.AI.run(MODELO_FOTO, {
+        multipart: { body: form.body, contentType: form.headers.get('content-type') },
+      });
+      if (!foto?.image) throw new Error('O gerador não devolveu imagem.');
+      return { image: foto.image, modelo: MODELO_FOTO };
+    } catch (erro) {
+      // Só usar o gerador anterior para falhas técnicas de disponibilidade.
+      if (!['capacidade','tempo'].includes(classificarErro(erro).tipo) &&
+          !/model (?:not found|is unavailable|is not supported)|unknown model|unsupported model|model does not exist/i.test(erro.message || '')) throw erro;
+    }
+  }
+  const entrada = { prompt, steps: 6 };
+  const imagem = repetir ? await env.AI.run(MODELO_IMAGEM, entrada)
+    : (await chamarIA(env, MODELO_IMAGEM, entrada, null)).resultado;
+  return { image: imagem?.image, modelo: MODELO_IMAGEM };
 }
 
 // A visão pode falhar ou estar indisponível. Só uma resposta negativa explícita
@@ -408,7 +461,7 @@ async function comPrazo(tarefa, ms) {
 
 // O gerador entende inglês muito melhor que português: em português o pedido
 // sai literal e pobre. Traduzir custa cerca de 3 neurônios e muda o resultado.
-async function promptDeImagem(env, pedido) {
+async function promptDeImagem(env, pedido, fotografico = false) {
   try {
     const r = await chamarIA(env, MODELOS.rapido, {
       messages: [
@@ -417,7 +470,8 @@ async function promptDeImagem(env, pedido) {
           'quotes, no preamble, no explanation, no line breaks. Add concrete visual ' +
           'detail — subject, setting, lighting, style. Start with the main subject. ' +
           'Keep requested landmarks clearly visible and fully framed. For a generic city view choose an authentic landmark. ' +
-          'Respect explicit exclusions, camera angle, style, colors and any other subject. Maximum 70 words.' },
+          (fotografico ? 'Compose an authentic documentary photograph. Describe natural light consistent with the time and weather, real material textures, plausible scale and perspective. Use restrained colors and realistic anatomy. Avoid exaggerated HDR, artificial glow, beauty filters and repeated objects. ' : '') +
+          'Respect explicit exclusions, camera angle, style, colors and any other subject. Maximum 80 words.' },
         { role: 'user', content: pedido },
       ],
       max_tokens: 160,
@@ -510,8 +564,14 @@ async function gerarImagem(env, body) {
 
   const inicio = Date.now();
   const editando = typeof body.origem === 'string' && body.origem.length > 0;
-  const rio = !editando && enquadrarRio(pedido);
-  const traducao = (!editando && cenaDeViagem(pedido)) || await promptDeImagem(env, pedido);
+  const realismo = !editando && body.realismo === true;
+  const rio = !editando && (enquadrarRio(pedido) || (realismo && /Christ the Redeemer/i.test(pedido)));
+  const formato = editando ? null : perfilFoto(pedido, realismo);
+  const descricao = realismo
+    ? 'Recrie esta cena como fotografia documental, substituindo o estilo artístico anterior. ' +
+      'Mantenha o assunto, lugar, detalhes e o horário. Perspectiva natural, materiais reais e tons suaves. Cena: ' + pedido
+    : pedido;
+  const traducao = (formato && cenaDeViagem(pedido)) || await promptDeImagem(env, descricao, !!formato);
   let prompt = rio ? comporVistaRio(traducao) : traducao;
 
   try {
@@ -549,10 +609,7 @@ async function gerarImagem(env, body) {
       throw ultima;
     }
 
-    // 6 passos em vez dos 4 padrão: melhora visivelmente o traço e ainda
-    // deixa a imagem por volta de 60 neurônios.
-    const r = await chamarIA(env, MODELO_IMAGEM, { prompt: prompt, steps: 6 }, null);
-    let base64 = r.resultado && r.resultado.image;
+    let { image: base64, modelo } = await renderizarCena(env, prompt, formato);
     if (!base64) {
       return jsonResponse({ error: { message: 'O gerador não devolveu imagem.' } }, 502);
     }
@@ -564,16 +621,18 @@ async function gerarImagem(env, body) {
       verificacao = await avaliar();
       if (verificacao === 'rever' && restante() > 8000) {
         const novoPrompt = comporVistaRio(traducao, true);
-        const nova = await comPrazo(() => env.AI.run(MODELO_IMAGEM, { prompt: novoPrompt, steps: 6 }), restante());
+        const nova = await comPrazo(() => renderizarCena(env, novoPrompt, formato, true), restante());
         if (nova?.image) {
           base64 = nova.image;
+          modelo = nova.modelo;
           prompt = novoPrompt;
           verificacao = await avaliar();
         }
       }
     }
     return jsonResponse({
-      imagem: base64, tipo: 'image/jpeg', prompt, modelo: MODELO_IMAGEM, verificacao,
+      imagem: base64, tipo: base64.startsWith('iVBOR') ? 'image/png' :
+        base64.startsWith('UklGR') ? 'image/webp' : 'image/jpeg', prompt, modelo, verificacao, realismo,
     }, 200);
   } catch (e) {
     const erro = { message: descreverErro(e) };
