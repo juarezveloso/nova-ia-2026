@@ -1,15 +1,10 @@
 // Service Worker da Bebi — faz o app abrir e trabalhar sem internet.
 //
-// O que NÃO funciona offline, e não tem jeito: as respostas da IA. Elas rodam
-// no Workers AI da Cloudflare, e não existe modelo de qualidade que caiba no
-// navegador de um celular — os que existem exigem baixar de 1 a 4 GB e uma
-// placa de vídeo que o aparelho não tem. Dizer o contrário seria mentira.
-//
-// O que passa a funcionar sem internet: abrir o app, ler as conversas
-// guardadas, anexar e ler documentos (PDF, Word, Excel), gerar planilha, Word e
-// PDF, tratar imagens (girar, P&B, contraste) e a leitura em voz alta.
+// O chat da Bebi usa a nuvem. O painel OpenJarvis pode consultar um servidor
+// instalado no aparelho, desde que o servidor e o modelo estejam disponíveis.
+// O cache contém apenas arquivos estáticos do app.
 
-const CACHE_APP = 'app-bebi-v40';
+const CACHE_APP = 'app-bebi-v58';
 const CACHE_LIBS = 'libs-bebi-v26';
 
 const APP = [
@@ -18,6 +13,7 @@ const APP = [
   './aprendizado.js',
   './codigo.js',
   './agentes.js',
+  './openjarvis.js',
   './perifericos.js',
   './comandos-pc.js',
   './bebi-pc.ps1',
